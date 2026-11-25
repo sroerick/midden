@@ -123,6 +123,67 @@
      (test "dune runtest --root=. midden runs the csexp conformance tests from the monorepo root")
      (test "a non-canonical form is refused by decode rather than accepted as an equivalent value"))
    )
+   (subsection canonical-record
+    (doc "Canonical records: byte-sorted keys, no duplicates, canonical integers")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (details
+     (doc (|
+          Build the record rules from the parent decision on top of
+          Midden.Csexp, exposed as Midden.Record in the midden library.
+          A record is an association list of fields; each field is a key
+          atom paired with one already-encoded value:
+
+            type field = string * Csexp.t
+            type error = Duplicate_key of string
+            val canonical : field list -> (Csexp.t, error) result
+            val integer : int -> Csexp.t
+            val string_of_error : error -> string
+
+          [canonical] sorts fields by the byte order of their keys,
+          refuses a duplicate key with a structured error rather than
+          choosing one, and returns the record as a list of two-element
+          lists. [integer] is the only integer constructor: canonical
+          decimal, no leading zeros, and '-' only for a negative value.
+
+          Values are already-encoded Csexp.t. This node does not read the
+          schema form, and it does not add a new test file.
+     |))
+    )
+    (verify
+     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
+   )
+   (subsection canonical-record-tests
+    (doc "Independent conformance tests for canonical records")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind test)
+     (depends "spec.midden.borg.schema#schema/encoding/canonical-record"))
+    (details
+     (doc (|
+          Add an independent black-box suite for Midden.Record, using the
+          conformance foothold established by csexp-tests. It covers the
+          record decision above:
+
+            - fields supplied out of order encode in byte-sorted key order
+            - the same fields in different input orders produce identical
+              bytes and therefore the same hash
+            - a duplicate key is refused with that key named
+            - [integer] emits canonical decimal: 0, 42, and -7, with no
+              leading zero and no '+'
+            - nested Csexp.t values survive a record encode/decode round
+              trip unchanged
+            - the fields (b, Atom "2") and (a, Atom "1") encode as
+              ((1:a1:1)(1:b1:2))
+     |))
+    )
+    (verify
+     (test "dune runtest --root=. midden runs the canonical-record conformance tests from the monorepo root")
+     (test "a duplicate key is refused rather than silently overwritten"))
+   )
   )
   (subsection lenses
    (doc "Evolving a schema without a migration")
