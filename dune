@@ -8,3 +8,11 @@
  (name package_smoke)
  (modules package_smoke)
  (libraries midden))
+
+; Independent conformance tests for the canonical encoding
+; (schema/encoding/csexp-tests). Black-box: they consume Midden.Csexp
+; through encode/decode only.
+(test
+ (name csexp_conformance)
+ (modules csexp_conformance)
+ (libraries midden))
