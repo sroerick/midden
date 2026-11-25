@@ -132,8 +132,9 @@
     (details
      (doc (|
           Build the record rules from the parent decision on top of
-          Midden.Csexp. A record is an association list of fields; each
-          field is a key atom paired with one already-encoded value:
+          Midden.Csexp, exposed as Midden.Record in the midden library.
+          A record is an association list of fields; each field is a key
+          atom paired with one already-encoded value:
 
             type field = string * Csexp.t
             type error = Duplicate_key of string
@@ -175,6 +176,8 @@
               leading zero and no '+'
             - nested Csexp.t values survive a record encode/decode round
               trip unchanged
+            - the fields (b, Atom "2") and (a, Atom "1") encode as
+              ((1:a1:1)(1:b1:2))
      |))
     )
     (verify
