@@ -1,3 +1,10 @@
 (library
  (name midden)
  (modules midden))
+
+; The first independent midden test: proves the package exposes its
+; minimal entry point (interface/library/package-smoke).
+(test
+ (name package_smoke)
+ (modules package_smoke)
+ (libraries midden))
