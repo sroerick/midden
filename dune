@@ -24,3 +24,11 @@
  (name record_conformance)
  (modules record_conformance)
  (libraries midden))
+
+; Independent conformance tests for the schema form
+; (schema/declaration/form-tests). Black-box: they consume Midden.Schema
+; through of_csexp/to_csexp only and assert error constructors.
+(test
+ (name schema_conformance)
+ (modules schema_conformance)
+ (libraries midden))
