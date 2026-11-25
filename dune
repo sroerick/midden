@@ -1,0 +1,3 @@
+(library
+ (name midden)
+ (modules midden))
