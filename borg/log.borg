@@ -52,6 +52,36 @@
    (verify
     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
+  (subsection values-tests
+   (doc "Independent conformance tests for immutable values")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.log#log/values"))
+   (details
+    (doc (|
+         Add an independent black-box suite for Midden.Values, using the
+         conformance foothold established by package-smoke. It covers the
+         value decision above:
+
+           - add returns the lowercase hex sha256 of the exact bytes, and
+             adding the same bytes twice keeps one address
+           - adding the same bytes under a different kind is a no-op: the
+             first kind and the original bytes remain
+           - get returns the stored kind and bytes; mem is true only for
+             a present address
+           - different bytes get different addresses
+           - empty bytes are a valid value
+           - kind_of_string accepts doc, schema, lens and program, and
+             refuses anything else; string_of_kind round-trips them
+           - a duplicate add leaves the store unchanged
+    |))
+   )
+   (verify
+    (test "dune runtest --root=. midden runs the values conformance tests from the monorepo root")
+    (test "a duplicate add still returns the original kind and bytes"))
+  )
   (subsection commits
    (doc "One append-only row per entity write")
    (status planned)
