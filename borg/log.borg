@@ -1,0 +1,141 @@
+(project midden-log
+ (doc "Midden book chapter: the log - content-addressed values, entities as hash chains, and the one global commit sequence. The log is the only write truth.")
+ (status planned)
+ (convention ocaml-dune)
+ (section log
+  (doc "Three kinds of row: VALUES (immutable, addressed by hash), COMMITS (the append-only log), and REFS (derived pointers, rebuildable).")
+  (status planned)
+  (subsection values
+   (doc "Documents and schemas are immutable values addressed by sha256")
+   (status planned)
+   (details
+    (doc (|
+         A value is bytes in the canonical encoding (schema.encoding),
+         addressed by sha256 of those exact bytes, lowercase hex.
+
+           values (hash text PRIMARY KEY,
+                   bytes bytea NOT NULL,
+                   kind text NOT NULL)   -- 'doc' | 'schema' | 'lens' | 'program'
+
+         Write-once. Inserting an existing hash is a no-op, so dedup is
+         free and equality is address comparison. A value row is never
+         updated. Deletion is handled in log.deletion, never by mutating
+         a row in place.
+    |))
+   )
+  )
+  (subsection commits
+   (doc "One append-only row per entity write")
+   (status planned)
+   (details
+    (doc (|
+         commits (seq bigint PRIMARY KEY,     -- global commit sequence
+                  entity uuid NOT NULL,
+                  prev text NULL,             -- hash of the entity's previous head; NULL = create
+                  head text NULL REFERENCES values(hash),  -- NULL = tombstone
+                  schema text NULL REFERENCES values(hash),
+                  author text NOT NULL,       -- the identity that wrote
+                  actor text NULL,            -- the agent acting for author, if delegated
+                  reason text NULL,           -- free text: card id, intent
+                  tx uuid NOT NULL,           -- groups commits written together
+                  at timestamptz NOT NULL DEFAULT now(),
+                  chain text NOT NULL)        -- sha256(previous commit's chain || this commit, canonical)
+
+         THE LOG CHAIN. Each commit's chain hash covers the previous
+         commit's chain hash and its own canonical fields. So the log
+         prefix up to seq N has one content address: the chain hash at
+         N. A projection claim (claims.verdict-kinds) cites it as an
+         input. A rewritten or reordered commit breaks every later
+         chain hash, visibly. The transactor computes it under the
+         same lock that allocates seq (log.ordering).
+
+         A transaction is a set of commits sharing one tx. It is all or
+         nothing: every commit lands or none does.
+
+         Attribution is mandatory, not courtesy. author is bound by the
+         interface from the authenticated session and never taken from
+         the payload. Agents writing on someone's behalf set actor.
+         The interface fills reason from the caller's stated intent.
+         Agents debugging data read it first.
+    |))
+   )
+  )
+  (subsection ordering
+   (doc "Global sequence for readers, per-entity chain for writers")
+   (status planned)
+   (details
+    (doc (|
+         DECISION (2026-11-24): two orderings, each doing one job.
+
+         1. PER-ENTITY CHAIN, for conflict detection. A write names the
+            head it read (prev). If the entity's current head is not
+            prev, the commit is REJECTED with a conflict carrying the
+            current head. The writer re-reads, re-applies, and retries.
+            This is optimistic concurrency with no locks held across
+            the caller's think time. Agents get one clear error shape.
+
+         2. GLOBAL SEQUENCE, for readers. Projections and subscribers
+            fold the log in seq order from a cursor. Most projections
+            span many entities, so per-entity chains alone cannot drive
+            them.
+
+         THE GAP HAZARD. A Postgres bigserial assigned at insert time
+         lets transactions commit out of seq order. A reader at cursor
+         N can then see N+2, advance past it, and permanently miss N+1
+         when it commits later. v1 closes this the Datomic way: ONE
+         TRANSACTOR. Commits serialize through a transaction-scoped
+         advisory lock, and seq is allocated under that lock. So seq
+         order equals commit-visibility order and a cursor never skips.
+         Throughput is bounded by one writer. That is the accepted v1
+         price, measured in acceptance.
+
+         Not chosen: a global sequence alone (no cheap per-entity
+         conflict check); per-entity chains alone (no cursor for
+         cross-entity projections); a Lamport or hybrid clock
+         (needed only once there are multiple writers or federation;
+         revisit then).
+    |))
+   )
+  )
+  (subsection refs
+   (doc "Entity heads are a derived index, not a second truth")
+   (status planned)
+   (details
+    (doc (|
+         heads (entity uuid PRIMARY KEY, head text NULL, schema text NULL, seq bigint)
+
+         The transactor maintains heads in the same transaction as the
+         commit, because the conflict check reads it. It is still
+         DERIVED: dropping it and folding commits by seq must rebuild
+         it exactly. A check (acceptance) does that rebuild and
+         compares. An index that cannot be rebuilt from the log is a
+         second truth, and second truths are rejected (tuna F9,
+         adopted here).
+    |))
+   )
+  )
+  (subsection deletion
+   (doc "Tombstones, and real excision for personal data")
+   (status planned)
+   (details
+    (doc (|
+         Ordinary delete: a commit with head NULL. History stays.
+
+         Excision (personal data, or an agent that wrote something
+         that must not persist) is different and priced as such.
+         Values are shared by hash, so deleting one entity's value can
+         delete content another entity also points at. v1 rule: a
+         schema can mark a field :personal. Personal fields are
+         encrypted per author with a key held outside the values
+         table. Excision destroys the key, which leaves the value
+         unreadable (crypto-shredding). The commit rows survive, so
+         the log stays intact and the excision itself is visible in
+         history.
+
+         OPEN: key storage and rotation. Excision is unverified until
+         that design lands.
+    |))
+   )
+  )
+ )
+)

@@ -1,0 +1,60 @@
+(project midden
+ (doc (|
+      Midden is the Postgres layer of the wyo stack (htmx, Postgres,
+      OCaml): an append-only, content-addressed record store with
+      schemas as values and every structured table derived. It is
+      Pricklypear's Datomic, built as its own project so pp, tuna, and
+      agent-built apps can share it without any of them owning it.
+
+      The name: a packrat midden is a desert archive that only grows.
+      Layer on layer of what was carried in, preserved for millennia,
+      and read by people who were not there when it was laid down.
+
+      THESIS, stated so it can be refuted: an application can declare
+      its data shape as an s-expression VALUE, write documents that cite
+      that value by hash, and evolve the shape by declaring a lens
+      instead of running a migration. Every structured table it reads
+      is a projection: rebuildable from the log, named by (evaluator,
+      program hash, log position), and swapped in rather than altered.
+      If the thesis holds, "run the migration" disappears from the
+      agent workflow and "is this view right?" becomes a checkable
+      question instead of a trusted one.
+
+      Prior art this book stands on, named so nothing is reinvented by
+      accident: Datomic (immutable facts, single transactor,
+      transactions as values); XTDB (append-only documents, bitemporal
+      history); Marten (Postgres jsonb documents plus an event store
+      and projections); CouchDB (append-only storage, map/reduce
+      views); Irmin (OCaml, git-like content-addressed store); Unison
+      (hashes as the names of code); Cambria (bidirectional lenses
+      between schema versions); pg_ivm, Materialize, and differential
+      dataflow (incremental views).
+
+      Doctrine inherited from tuna/borg/storage-law.borg, which this
+      project adopts as its own law rather than citing as advice:
+      values are the primitive, names are refs, indexes are derived and
+      must be rebuildable from truth, content rows never update in
+      place, and there is exactly ONE write truth: the log.
+    |))
+ (status planned)
+ (* agent note (|2026-11-24 design discussion (roerick + Claude). Origin: an agent-friendly, append-only, schemaless store over Postgres where agents declare schema and structured data is derived. PP was considered first and set aside: pp already has deftype + jsonb data_rows + tree_versions, but tuna's storage-law autopsy of pp's one-tree is the warning, and tuna already holds the doctrine. A tuna chapter was considered and set aside: F9 forbids a second write truth beside tuna's journal, and pp and agent apps need the store too. DECIDED: separate top-level project with its own book (operator: everything in the repo gets a book); evaluator-neutral core with pluggable evaluators (tuna = the verified tier, native OCaml = the trusted fast tier); ordering = one global commit sequence for cursors plus per-entity hash chains for conflict detection (Claude's call, delegated by roerick; see log.ordering). First consumer: a demo app; tuna second.|) *)
+ (convention ocaml-dune)
+ (inline
+  "borg/log.borg"
+ )
+ (inline
+  "borg/schema.borg"
+ )
+ (inline
+  "borg/projections.borg"
+ )
+ (inline
+  "borg/claims.borg"
+ )
+ (inline
+  "borg/interface.borg"
+ )
+ (inline
+  "borg/acceptance.borg"
+ )
+)

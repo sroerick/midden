@@ -1,0 +1,125 @@
+(project midden-schema
+ (doc "Midden book chapter: schema - data shapes declared as s-expression values, cited by hash, evolved by lenses instead of migrations.")
+ (status planned)
+ (convention ocaml-dune)
+ (section schema
+  (doc "A schema is a value. Documents cite their schema hash. A new version is a new value plus a lens from the old one.")
+  (status planned)
+  (subsection declaration
+   (doc "The schema form")
+   (status planned)
+   (details
+    (doc (|
+         Schemas are s-expressions in the same reader family as Borge,
+         Nopales, and sabra:
+
+           (schema card
+             (version 1)
+             (fields
+               (title :string)
+               (lane  :ref lane)
+               (notes :string :optional)
+               (owner-email :string :personal)))
+
+         Field types (initial cut, grow on citation only):
+           :string :int :bool :time :bytes
+           :ref <schema-name>   an entity id with its target named
+           :list <type>
+           :any                 schemaless escape hatch, explicit
+         Modifiers: :optional, :personal (log.deletion).
+
+         Registering a schema stores it as a value and returns its
+         hash. Names are refs: a schema name points at its latest
+         version's hash. Documents cite the HASH, never the name, so a
+         document can always be read under the exact shape it was
+         written with.
+
+         Validation is at write time, against the cited schema. The
+         store refuses a document that does not match. "Schemaless"
+         means no DDL and no migrations; it does not mean unvalidated.
+         An app that truly wants no shape uses :any and says so.
+    |))
+   )
+  )
+  (subsection encoding
+   (doc "One canonical byte encoding for every value")
+   (status planned)
+   (details
+    (doc (|
+         DECISION (2026-11-24): canonical s-expressions (Rivest
+         csexp: length-prefixed atoms, no whitespace freedom). Record
+         keys are sorted by byte order, there are no duplicate keys,
+         and integers are canonical decimal. Same logical value, same
+         bytes, same hash, in every evaluator.
+
+         Not chosen: tuna ternary (would tie the core to tree
+         calculus; the tuna evaluator converts at its boundary
+         instead); jsonb (not canonical; key order and number forms
+         vary); CBOR (canonical mode exists but is a second reader
+         family beside the s-expressions everything else speaks).
+    |))
+   )
+  )
+  (subsection lenses
+   (doc "Evolving a schema without a migration")
+   (status planned)
+   (details
+    (doc (|
+         A new version declares how it relates to the previous one:
+
+           (schema card
+             (version 2)
+             (from 1
+               (rename title name)
+               (add priority :int 0)
+               (drop notes))
+             (fields
+               (name     :string)
+               (lane     :ref lane)
+               (priority :int)
+               (owner-email :string :personal)))
+
+         The (from ...) clause compiles to a LENS: a pure function from
+         a v1 document to a v2 document. Built-in steps (rename, add
+         with default, drop, wrap, split) are total and checked when
+         the schema is registered. A step that cannot be expressed
+         that way is a program: (from 1 (program <evaluator> <hash>)).
+
+         Readers ask for a version. The store walks the lens chain from
+         the cited schema to the requested one. Old documents are
+         never rewritten. Projections declare the version they consume
+         and see one shape only.
+
+         Lenses run forward only in v1. Cambria-style backward lenses
+         (so old readers can read new writes) are a v2 question, gated
+         on a consumer that needs them.
+
+         THE HONEST COST: "no migrations" means migrating at read time
+         forever. Every lens in the chain is permanent. A long chain is
+         a measured cost (acceptance F2), not a free lunch.
+    |))
+   )
+  )
+  (subsection borge-binding
+   (doc "Books pin schema hashes")
+   (status planned)
+   (details
+    (doc (|
+         A consuming project's Borge book can declare its data model:
+
+           (data-model card (schema "sha256:<hash>") ...claim citations)
+
+         The midden reader (library) reads the schema form, encodes it
+         canonically, and hashes it. A Borge lint rule compares the
+         book's pinned hash with what the store has registered under
+         that name. Drift is a lint finding. The book and the running
+         system then agree by identity, not by prose. The full form,
+         with the claims a pinned schema cites, is claims.practice R3.
+
+         The lint rule lives with Borge, not here. This chapter owns
+         the reader and the encoding it depends on.
+    |))
+   )
+  )
+ )
+)

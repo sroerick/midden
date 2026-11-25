@@ -1,0 +1,87 @@
+(project midden-acceptance
+ (doc "Midden book chapter: acceptance - milestones and failure defined in advance, so the project cannot limp in an ambiguous half-working state.")
+ (status planned)
+ (convention ocaml-dune)
+ (section acceptance
+  (doc "Milestones, then the failures that would refute the thesis.")
+  (status planned)
+  (subsection milestones
+   (doc "M1 demo app, M2 tuna")
+   (status planned)
+   (details
+    (doc (|
+         M1 CORE + DEMO. The library (log, schema, native projections,
+         subscriptions) plus one small demo app on the stack (htmx
+         pages, Postgres, OCaml). Its data is a board of cards. M1 is
+         done when the demo shows, end to end and under test:
+           1. register card v1; write and read cards; history shows
+              author and reason;
+           2. two concurrent writers on one card: one wins, one gets
+              CONFLICT with the current head;
+           3. register card v2 with a rename and an add; v1 documents
+              read as v2; no row was rewritten;
+           4. a projection on v1 rebuilds as v2 beside the old table
+              and swaps with no downtime for readers;
+           5. drop heads, rebuild it from commits, and it compares
+              equal;
+           6. a subscriber killed mid-stream resumes from its cursor
+              with no gaps and no duplicates;
+           7. registering card v1 creates its default view with typed
+              columns and no projection code; v2 rebuilds and swaps it;
+           8. a declarative projection with a where clause, an index,
+              and a retractable aggregate (count per lane) stays correct
+              when a card moves lanes;
+           9. a join view over two projections survives a rebuild-and-
+              swap of either side;
+          10. a projection whose program fails on one commit halts as
+              unhealthy at that seq, other projections keep running,
+              and a fixed version rebuilds past it;
+          11. a :personal field appears in no projection table.
+
+         M2 TUNA EVALUATOR AND CLAIMS. The tuna adapter (in tuna) runs a
+         lens and a projection as tuna programs. The demo's card v1 to
+         v2 transition is minted as WELL-FORMED and LENS-TOTAL claims
+         and verifies under claims.sh verify for a second, non-admin
+         identity. One projection is minted as a PROJECTION claim over
+         a log chain hash and checks offline with deriv-check. The
+         demo's book pins the schema hash and cites the claims (claims
+         R3).
+    |))
+   )
+  )
+  (subsection failures
+   (doc "Pre-registered failures")
+   (status planned)
+   (details
+    (doc (|
+         F1 SECOND TRUTH. Any table that cannot be rebuilt from commits
+            plus values (heads, projections, cursors excepted only in
+            that cursors are positions, not data). Rejected as a spec
+            violation.
+         F2 LENS CHAIN COST. If reading through a realistic chain (10
+            versions) makes entity reads unusable for htmx page loads,
+            the read-time-migration thesis fails for hot paths. Record
+            the measurement in FINDINGS.md; compaction (re-writing
+            heads at a new version as fresh commits) is the candidate
+            remedy, decided there, not improvised.
+         F3 REBUILD COST. If a full projection replay at demo scale
+            times 100 takes long enough that rebuild-and-swap is
+            impractical, record it. Snapshots are the candidate remedy.
+         F4 SINGLE TRANSACTOR. If commit throughput under the advisory
+            lock is the demo's bottleneck, record it with numbers
+            before changing log.ordering.
+         F5 AGENT USABILITY. If an agent given only DESCRIBE cannot
+            register a schema, write, evolve it, and define a
+            projection without reading midden source, the
+            agent-friendly claim fails. Tested with a cold agent
+            session, transcript kept.
+         F6 CLAIM THEATER. If no consumer ever reads a schema claim
+            (no lint rule, review, or policy decision changes because
+            of one) by the end of M2, the claims layer is ceremony.
+            Record it in FINDINGS.md and cut claims back to the
+            policy hook (R2) alone.
+    |))
+   )
+  )
+ )
+)

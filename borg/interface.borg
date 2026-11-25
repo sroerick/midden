@@ -1,0 +1,54 @@
+(project midden-interface
+ (doc "Midden book chapter: interface - the OCaml library API and the agent-facing surface.")
+ (status planned)
+ (convention ocaml-dune)
+ (section interface
+  (doc "One OCaml library is the core; HTTP is a thin rim over it. Agents and apps see the same operations.")
+  (status planned)
+  (subsection library
+   (doc "The OCaml surface")
+   (status planned)
+   (details
+    (doc (|
+         Public dune package: midden. It is built at the monorepo root
+         like libs/filmstrip, so pp and tuna can both consume it. The
+         Postgres driver is the stack's own (pure pgx over Eio, as in
+         tuna/store/lib), not a new dependency.
+
+         Operations (names provisional):
+           register-schema  form           -> schema hash
+           put    entity? prev? schema doc  -> (seq, head) | conflict(head)
+           get    entity (version?)        -> doc lensed to version
+           history entity                  -> commits, newest first
+           delete entity prev              -> tombstone commit
+           tx     [put ...]                -> all or nothing
+           subscribe name filter / poll / ack
+           define-projection form / status / rebuild
+    |))
+   )
+  )
+  (subsection agent-surface
+   (doc "Self-describing, attributed, one error shape")
+   (status planned)
+   (details
+    (doc (|
+         An agent arriving cold must be able to work without reading
+         code:
+
+         - DESCRIBE: list schemas with their fields, versions, lens
+           chains, and a sample document; list projections with their
+           columns and lag.
+         - WHY: every document's history shows author, actor, reason,
+           and tx. "Who wrote this and why" is one call.
+         - CONFLICT is the only concurrency error. It always carries
+           the current head, so the retry recipe is mechanical.
+         - REFUSALS are structured: validation errors name the field,
+           the cited schema, and the expected type.
+         - Agent-authored schemas and lenses go through the same
+           register path as anyone's. Agent-authored programs run on
+           the tuna evaluator tier only (projections.evaluators).
+    |))
+   )
+  )
+ )
+)

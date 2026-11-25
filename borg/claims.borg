@@ -1,0 +1,170 @@
+(project midden-claims
+ (doc "Midden book chapter: claims - what about a schema, a lens, or a projection can be claimed, at what trust level, and what is deliberately not claimed. Builds on tuna's claims machinery (tuna/scripts/claims.sh, tuna/borg/gate-receipts.borg).")
+ (status planned)
+ (convention ocaml-dune)
+ (section claims
+  (doc "A hash establishes identity, not truth. Claims are statements ABOUT hashed things, each at a stated trust level.")
+  (status planned)
+  (subsection three-levels
+   (doc "Identity, attestation, verdict")
+   (status planned)
+   (details
+    (doc (|
+         The same split tuna's gate receipts use (observation /
+         verdict / reproduction), applied to data shapes:
+
+         1. IDENTITY. A schema value's hash. Free, automatic, and NOT a
+            claim. Two parties with the same hash are talking about the
+            same shape. The hash says nothing about whether the shape is
+            sensible, adopted, or compatible with anything.
+
+         2. ATTESTATION. "Identity X registered this schema as card v2,
+            for this reason." It is the registration commit itself:
+            author, actor, reason, tx, at, in the log. Attested, not
+            proven. Its strength is the identity that made it, so an
+            agent's registration is weaker evidence than one a human
+            or a separate review identity confirmed, and the interface
+            says which it is.
+
+         3. VERDICT. A statement a prim-free tuna program decides from
+            hashed inputs. Anyone can re-execute it and compare result
+            hash and step count without access to the store or the
+            claimant (tuna claims.sh VERIFIABLE). This is the only level
+            that is checked rather than trusted.
+
+         Rule: never present a level-2 fact as a level-3 one. "Registered
+         by roerick" is not "verified."
+    |))
+   )
+  )
+  (subsection verdict-kinds
+   (doc "The claims worth minting")
+   (status planned)
+   (details
+    (doc (|
+         Each kind is a pinned, prim-free checker program. The checker's
+         hash is part of the claim, so "compatible" always means
+         "compatible according to checker H."
+
+         WELL-FORMED (schema)
+           inputs: schema value
+           decides: the form parses, field types are known, every :ref
+           target is named, no duplicate fields.
+           Cheap. Required before any other schema claim.
+
+         LENS-TOTAL (schema transition)
+           inputs: S1, S2, the (from ...) steps
+           decides: every document valid under S1 maps to a document
+           valid under S2. For built-in steps (rename, add with
+           default, drop, wrap, split) this is decided STRUCTURALLY,
+           over the schemas alone, so the claim covers all documents,
+           not a sample. This is the claim that makes "no migrations"
+           safe.
+
+         LENS-SAMPLED (program lens)
+           inputs: S1, S2, the lens program, a corpus value (a list of
+           S1 documents by hash)
+           decides: the lens maps every corpus document to a valid S2
+           document. Weaker by construction: it covers that corpus
+           only, and the claim says so. A program lens never earns
+           LENS-TOTAL.
+
+         CONFORMS (document)
+           inputs: schema, document
+           decides: the document is valid under the schema. Not minted
+           per write: the store validates every write. Minted on demand
+           for disputes and audits.
+
+         PROJECTION (table)
+           inputs: projection program, the log prefix up to seq N (by
+           its chain hash, log.commits)
+           decides: the table's content hash is that program folded
+           over that prefix. Tuna-tier projections only; it is the
+           heaviest claim (replays the prefix) and is minted for
+           audits, not continuously. Equivalent to a deriv record over
+           the projection run.
+    |))
+   )
+  )
+  (subsection not-claimed
+   (doc "What no claim covers")
+   (status planned)
+   (details
+    (doc (|
+         - MEANING. That owner-email holds the card owner's email
+           address, or that priority 1 is the highest, is prose. It
+           belongs in the consuming project's book. No checker decides
+           it.
+         - FITNESS. That the schema models the domain well. That is
+           review, done by an independent reviewer
+           (engineering.independent-review), not a verdict.
+         - THE WRITE ITSELF. That a commit happened as recorded is the
+           log's chain hash plus the transactor's attestation. A
+           verdict can show a table follows from a log prefix. It
+           cannot show the log is what the world did.
+    |))
+   )
+  )
+  (subsection practice
+   (doc "Best practice, stated as rules")
+   (status planned)
+   (details
+    (doc (|
+         R1 EVERY SCHEMA VERSION SHIPS WITH ITS WELL-FORMED CLAIM, and
+            every version after the first ships with a LENS-TOTAL or
+            LENS-SAMPLED claim from its predecessor. Registration
+            stores the claim paths beside the schema ref.
+
+         R2 AGENT-REGISTERED VERSIONS REQUIRE LENS-TOTAL. An agent may
+            only evolve a shape through built-in steps, so the
+            transition is decided over all documents. A program lens
+            from an agent stays pending until a human or review
+            identity accepts the LENS-SAMPLED claim and its corpus.
+
+         R3 THE BOOK PINS THE HASH AND CITES THE CLAIMS.
+
+              (data-model card
+                (schema "sha256:<v2>")
+                (well-formed "u.<id>.claim.<date>.schema.<app>.card.2")
+                (lens-total  "u.<id>.claim.<date>.lens.<app>.card.1-2"))
+
+            The Borge lint rule checks that the pinned hash matches the
+            store and that each cited claim verifies. A pinned schema
+            with no claims is a lint WARNING, never a pass by silence.
+
+         R4 CLAIMS ARE NEVER EDITED. A changed checker, schema, or
+            corpus is a new claim at a new path. The old claim keeps
+            verifying against what it pinned. Verdicts on a claim
+            (confirmed / stale / refuted, as in claims.sh verdict)
+            record later judgment without touching it.
+
+         R5 CHECKERS ARE VERSIONED VALUES TOO. A checker bug is fixed
+            by a new checker hash and re-minting. Claims under the old
+            checker are marked stale, not deleted.
+
+         Claim path grammar, extending claims.sh's kinds:
+           u.<identity>.claim.<date>.schema.<app>.<name>.<version>
+           u.<identity>.claim.<date>.lens.<app>.<name>.<from>-<to>
+           u.<identity>.claim.<date>.projection.<app>.<name>.<seq>
+    |))
+   )
+  )
+  (subsection boundary
+   (doc "Claims need tuna; the core does not")
+   (status planned)
+   (details
+    (doc (|
+         The core stays evaluator-neutral. It stores claim paths beside
+         a schema ref as opaque strings and enforces a POLICY hook
+         (R1, R2) that a deployment turns on. Minting and verifying
+         happen through tuna's existing machinery. A midden deployment
+         without tuna runs with the policy off: schemas still have
+         identity and attestation, and no verdicts.
+
+         So claims arrive with milestone 2, not milestone 1. The demo
+         app runs at levels 1 and 2 only, and says so.
+    |))
+   )
+  )
+ )
+)

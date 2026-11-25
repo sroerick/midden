@@ -1,0 +1,271 @@
+(project midden-projections
+ (doc "Midden book chapter: projections - every structured table is derived from the log, rebuildable, and swapped in rather than altered. Most are declared, not programmed.")
+ (status planned)
+ (convention ocaml-dune)
+ (section projections
+  (doc "A projection is (evaluator, program hash, input schema version) applied to the log from a cursor, writing an ordinary Postgres table that SQL, htmx pages, and BI tools read directly. Three tiers of authoring effort: default views (free), declarative projections (a form), and programs (the escape hatch).")
+  (status planned)
+  (subsection default-views
+   (doc "Every schema gets a typed table for free")
+   (status planned)
+   (details
+    (doc (|
+         Registering a schema creates its DEFAULT VIEW: one row per
+         live entity, one typed column per field at the schema's
+         latest version, plus entity, seq, author, and at. Tombstoned
+         entities have no row.
+
+         Type mapping:
+           :string  text          :int   bigint
+           :bool    boolean       :time  timestamptz
+           :bytes   bytea         :ref x uuid (the target entity)
+           :list t  t[] for scalar t, else jsonb
+           :any     jsonb
+           :optional             nullable column; otherwise NOT NULL
+           :personal             NOT PROJECTED (see personal-data)
+
+         The stable name is the schema name (card). Registering a new
+         version rebuilds the default view at that version and swaps it
+         (rebuild-and-swap). A default view is an ordinary declarative
+         projection that the store writes for you, so it obeys every
+         rule below.
+
+         This is the "declare a schema, get tables" promise. An app or
+         agent that needs nothing more writes no projection at all.
+    |))
+   )
+  )
+  (subsection declarative
+   (doc "A form, not a program, for the common cases")
+   (status planned)
+   (details
+    (doc (|
+         (projection open-cards
+           (reads card 2)
+           (where (not (= lane "done")))
+           (columns name lane priority (owner author))
+           (index (lane priority)))
+
+         Clauses: reads (schema + version), where (a predicate over
+         one document's fields), columns (fields, optionally renamed;
+         commit metadata author/at/seq are available), index (column
+         lists to index), and aggregate (see contract).
+
+         A declarative form compiles to a native projection program.
+         Its program hash is the hash of the compiled form, so two
+         identical declarations are the same projection. Agents write
+         this form. Programs are for what it cannot express.
+    |))
+   )
+  )
+  (subsection joins
+   (doc "Projections are single-schema; joins happen at read time in Postgres")
+   (status planned)
+   (details
+    (doc (|
+         RULE: a projection reads ONE schema. It never copies a field
+         from a referenced entity. A view that needs a card's lane
+         name is a plain Postgres VIEW joining two projection tables
+         on the :ref column.
+
+         Why: keeping a materialized join current means that renaming
+         one lane must find and rewrite every card row that copied its
+         name. That is incremental view maintenance with dependency
+         tracking, the hardest problem in this field (Noria,
+         Materialize, differential dataflow exist for it). Postgres
+         joins indexed tables well. Refusing to materialize joins
+         removes the problem instead of solving it.
+
+         Join views are declared with the projections they read, so
+         rebuild-and-swap recreates them against the new tables:
+
+           (join-view cards-with-lane
+             (from open-cards (lane -> lane.entity))
+             (columns name priority (lane-name lane.name)))
+
+         Revisit only with a measured read-time join that a page cannot
+         afford (FINDINGS first).
+    |))
+   )
+  )
+  (subsection contract
+   (doc "What a projection program receives and returns")
+   (status planned)
+   (details
+    (doc (|
+         (projection cards-by-lane
+           (reads card 2)                 -- schema name + version
+           (evaluator native)             -- or tuna
+           (program "sha256:<hash>")
+           (table (lane :ref) (name :string) (priority :int))
+           (key entity)
+           (index (lane)))
+
+         The projector feeds the program one commit at a time, in seq
+         order, as (before, after, meta):
+           before  the entity's previous document lensed to the read
+                   version, or none on create;
+           after   the new document lensed the same way, or none on a
+                   tombstone;
+           meta    seq, entity, author, actor, reason, tx, at.
+         The program returns row operations: upsert by key, delete by
+         key, or add-to / subtract-from for aggregate columns.
+
+         BEFORE IS REQUIRED for aggregates. A per-lane count must
+         subtract the card's contribution from its old lane when it
+         moves. Declarative aggregates do this automatically:
+
+           (projection lane-counts
+             (reads card 2)
+             (group lane)
+             (aggregate (count) (sum priority)))
+
+         Only aggregates that can be retracted (count, sum) are
+         declarative. min, max, and distinct need a program, because
+         retracting them requires state the row does not hold.
+
+         The projector applies the operations and the cursor advance in
+         ONE Postgres transaction, so a table and its cursor never
+         disagree.
+
+         The table's identity is (evaluator, program hash, schema
+         version). The output table is named from that identity, and a
+         stable view name points at the live one. Readers query the
+         stable name.
+    |))
+   )
+  )
+  (subsection failure
+   (doc "A commit a projection cannot process stops that projection")
+   (status planned)
+   (details
+    (doc (|
+         If a program refuses, errors, or exhausts fuel on a commit,
+         the projector does NOT skip it. The projection halts at that
+         seq and is marked UNHEALTHY with the seq, the entity, and the
+         error. Its table keeps serving as of the last good seq, and
+         reads that wait for a later seq (read-your-writes) get the
+         unhealthy marker instead of blocking.
+
+         Recovery is a new projection version (fixed program) built by
+         rebuild-and-swap. There is no "skip this commit" operator. A
+         skip would make the table something other than the program
+         over the log, which breaks rebuildability (acceptance F1).
+
+         Other projections keep running. One bad projection never
+         blocks the log or other readers.
+    |))
+   )
+  )
+  (subsection personal-data
+   (doc "Projections never hold plaintext personal fields")
+   (status planned)
+   (details
+    (doc (|
+         Excision (log.deletion) destroys a key so personal values
+         become unreadable. A projection that copied the plaintext
+         would survive the excision, so that is forbidden:
+
+         - default views omit :personal fields;
+         - a declarative projection naming a :personal field is
+           refused at definition;
+         - a program receives :personal fields as opaque handles, not
+           plaintext.
+
+         Reading a personal field is an entity read by id, which
+         decrypts at read time and fails cleanly after excision.
+    |))
+   )
+  )
+  (subsection rebuild-and-swap
+   (doc "The replacement for migrations")
+   (status planned)
+   (details
+    (doc (|
+         Changing a projection (new program, new schema version, new
+         columns, new indexes) builds a NEW table beside the old one,
+         replaying from seq 0. When it reaches the head, the stable
+         name is repointed in one transaction, and join views over it
+         are recreated in the same transaction. The old table is
+         dropped after a grace window. No ALTER TABLE on a projection,
+         ever.
+
+         This is the blue/green version of what a migration does. It
+         costs a full replay, measured in acceptance F3.
+    |))
+   )
+  )
+  (subsection as-of
+   (doc "Historical reads")
+   (status planned)
+   (details
+    (doc (|
+         Entity reads accept (as-of seq): fold that entity's commits
+         up to seq. That is cheap and in v1.
+
+         Whole-table as-of (a projection as it stood at seq N) is a
+         rebuild to N into a scratch table. It is available as an
+         operation, not as a query, in v1. Datomic-style as-of on every
+         query is a v2 question gated on a consumer.
+    |))
+   )
+  )
+  (subsection evaluators
+   (doc "Pluggable: tuna is the verified tier, native OCaml the trusted tier")
+   (status planned)
+   (details
+    (doc (|
+         The core knows an evaluator as an interface: given a program
+         hash and an input value, produce an output value or a refusal.
+         The core does not know tree calculus.
+
+         native: an OCaml function registered under a hash of its
+           source, including every compiled declarative form. Fast and
+           trusted. For projections the system owns.
+         tuna: a tuna program run fuel-bounded and size-capped through
+           tuna's interpreter. Pure by construction, so an agent-written
+           lens or projection cannot hang the store or reach the
+           network. Prim-free runs can be minted as claims (claims.borg)
+           and checked offline with deriv-check. This adapter lives in
+           tuna, not here, and depends on midden's public package. It
+           is tuna's first midden integration (milestone 2).
+
+         Agent-authored PROGRAMS run on the tuna tier only. Agent-
+         authored declarative forms compile to native, because the
+         form language cannot loop or reach the network. That is a
+         policy of the interface, not a property of the core.
+    |))
+   )
+  )
+  (subsection subscriptions
+   (doc "Reacting to changes")
+   (status planned)
+   (details
+    (doc (|
+         A subscriber is a named cursor plus a filter (schema names).
+         It reads commits after its cursor and acknowledges by
+         advancing. The transactor issues NOTIFY on commit as a wake-up
+         only. Correctness comes from the cursor, never from the
+         notification, so a missed NOTIFY costs latency, not data.
+
+         This formalizes what pp agents already do by hand (see
+         pp/borge/agent-native.borg: cursor rows over data_rows).
+    |))
+   )
+  )
+  (subsection read-your-writes
+   (doc "Projections lag; writers can wait")
+   (status planned)
+   (details
+    (doc (|
+         A write returns the seq it committed at. A projection read
+         can pass (at-least seq) and blocks until that projection's
+         cursor reaches it, up to a timeout that returns a stale
+         marker, never stale data presented as fresh. An unhealthy
+         projection returns its unhealthy marker at once. Entity reads
+         by id go through heads and are always current.
+    |))
+   )
+  )
+ )
+)
