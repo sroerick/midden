@@ -8,6 +8,9 @@
   (subsection values
    (doc "Documents and schemas are immutable values addressed by sha256")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          A value is bytes in the canonical encoding (schema.encoding),
@@ -21,8 +24,33 @@
          free and equality is address comparison. A value row is never
          updated. Deletion is handled in log.deletion, never by mutating
          a row in place.
+
+         M1 CUT. Implement this as Midden.Values in the midden library,
+         over bytes; the Postgres table is the storage slice. The public
+         surface is:
+
+           type kind = Doc | Schema | Lens | Program
+           type t
+           val empty : t
+           val add : t -> kind -> bytes -> string * t
+           val get : t -> string -> (kind * bytes) option
+           val mem : t -> string -> bool
+           val kind_of_string : string -> kind option
+           val string_of_kind : kind -> string
+
+         add hashes the exact bytes with SHA-256 and returns lowercase
+         hex. A hash already present is returned unchanged and the store
+         is not modified: the kind of the first write wins, and a later
+         add under a different kind is a no-op, not an error. get returns
+         the stored kind and the exact bytes; mem answers address
+         presence. kind_of_string accepts exactly doc, schema, lens, and
+         program. The store never mutates or deletes an existing value.
+         This node does not read or write Postgres and does not add a
+         test file.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection commits
    (doc "One append-only row per entity write")

@@ -283,6 +283,9 @@
   (subsection lenses
    (doc "Evolving a schema without a migration")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          A new version declares how it relates to the previous one:
@@ -317,8 +320,47 @@
          THE HONEST COST: "no migrations" means migrating at read time
          forever. Every lens in the chain is permanent. A long chain is
          a measured cost (acceptance F2), not a free lunch.
+
+         M1 CUT. Extend Midden.Schema with the lens surface:
+
+           type step =
+             | Rename of string * string
+             | Add of string * atom_type * string
+             | Drop of string
+           val lens_of_schema : schema -> (int * step list) option
+           val apply_lens :
+             schema -> schema -> Midden.Csexp.t ->
+             (Midden.Csexp.t, error) result
+
+         A v2 form is (schema <name> (version <n>) (from <m> <step>...)
+         (fields ...)), with the from clause between version and fields
+         and exactly once. <m> is canonical decimal and names the
+         previous version. Steps are (rename <old> <new>),
+         (add <name> <atom-type> <default>) and (drop <name>).
+         rename renames a field and keeps its type and modifiers; drop
+         removes the field. add inserts the field with the written
+         default, supported for :string, :int and :bool only: :string
+         takes the atom verbatim, :int is canonical decimal, and :bool
+         is true or false. A default for any other type is refused with
+         Unsupported_step. The resulting fields must be non-empty, free
+         of duplicates, and exactly the target field names; of_csexp and
+         to_csexp round-trip the from clause.
+
+         v1 implements rename, add and drop only. (wrap ...),
+         (split ...) and (program ...) are refused with
+         Unsupported_step; their syntax and totality proof are a later
+         reviewed extension. apply_lens checks that the source schema is
+         the named previous version, that every step applies to it, and
+         that the result is a canonical record matching the target
+         fields. A document that is not a record under the source
+         schema, a step that does not apply, or a missing target field
+         is refused with a structured error, never coerced. This node
+         does not hash or register the lens, and does not add a test
+         file.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection borge-binding
    (doc "Books pin schema hashes")
