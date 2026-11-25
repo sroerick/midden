@@ -362,6 +362,41 @@
    (verify
     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
+  (subsection lenses-tests
+   (doc "Independent conformance tests for schema lenses")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.schema#schema/declaration/lenses")
+    (depends "spec.midden.borg.schema#schema/encoding/canonical-record"))
+   (details
+    (doc (|
+         Add an independent black-box suite for the schema lens surface,
+         using the conformance foothold established by the schema-form
+         tests. It covers the lens decision above:
+
+           - the card v1 to v2 example parses with (from 1 ...) and
+             round-trips through of_csexp and to_csexp
+           - rename maps the old field to the new name and keeps its
+             type and modifiers; the old name is gone from the result
+           - add inserts the field with the written default, including a
+             canonical :int default and a :bool true/false default
+           - drop removes the field
+           - apply_lens walks the steps in written order
+           - a source schema whose version is not the named previous
+             version is refused
+           - rename to an existing name, add a duplicate name, drop a
+             missing name, and a non-canonical :int default are refused
+           - (wrap ...), (split ...) and (program ...) are refused with
+             Unsupported_step
+           - the suite asserts error constructors, not message text
+    |))
+   )
+   (verify
+    (test "dune runtest --root=. midden runs the schema-lens conformance tests from the monorepo root")
+    (test "wrap, split and program are refused rather than guessed"))
+  )
   (subsection borge-binding
    (doc "Books pin schema hashes")
    (status planned)
