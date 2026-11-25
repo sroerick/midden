@@ -165,3 +165,221 @@ module Record = struct
 
   let integer value = Csexp.Atom (string_of_int value)
 end
+
+(* Midden.Schema (schema/declaration/form): the schema-form reader and
+   validator.
+
+   A schema is a value:
+
+     (schema card
+       (version 1)
+       (fields
+         (title :string)
+         (lane :ref lane)
+         (notes :string :optional)
+         (owner-email :string :personal)))
+
+   The name, the version form and the fields form are read in exactly
+   that written order, exactly once; any other shape -- including a
+   [from] lens form, which the lenses leaf extends the reader for -- is
+   [Malformed]. The version is canonical decimal, so the only accepted
+   spelling of a non-negative integer carries no sign and no leading
+   zero; anything else is [Bad_version]. A field is
+   (name type [argument] and zero or more modifiers), and the reader normalizes
+   what it returns: fields sorted by the byte order of their names and
+   modifiers in the order optional then personal. [to_csexp] normalizes
+   a hand-built value the same way, so a value the reader produced
+   round-trips: [of_csexp (to_csexp s) = Ok s]. *)
+module Schema = struct
+  type atom_type = String | Int | Bool | Time | Bytes | Any
+
+  type field_type = Atom of atom_type | Ref of string | List of atom_type
+
+  type modifier = Optional | Personal
+
+  type field = { name : string; typ : field_type; modifiers : modifier list }
+
+  type schema = { name : string; version : int; fields : field list }
+
+  type error =
+    | Malformed of string
+    | Bad_version of string
+    | Duplicate_field of string
+    | Bad_type of string
+    | Bad_modifier of string
+    | Empty_fields
+
+  let string_of_error = function
+    | Malformed detail -> Printf.sprintf "malformed schema form: %s" detail
+    | Bad_version atom ->
+        Printf.sprintf "bad version %S: expected canonical decimal" atom
+    | Duplicate_field name -> Printf.sprintf "duplicate field %S" name
+    | Bad_type detail -> Printf.sprintf "bad field type %S" detail
+    | Bad_modifier detail -> Printf.sprintf "bad field modifier %S" detail
+    | Empty_fields -> "schema has no fields"
+
+  let atom_type_of_spelling = function
+    | ":string" -> Some String
+    | ":int" -> Some Int
+    | ":bool" -> Some Bool
+    | ":time" -> Some Time
+    | ":bytes" -> Some Bytes
+    | ":any" -> Some Any
+    | _ -> None
+
+  let spelling_of_atom_type = function
+    | String -> ":string"
+    | Int -> ":int"
+    | Bool -> ":bool"
+    | Time -> ":time"
+    | Bytes -> ":bytes"
+    | Any -> ":any"
+
+  let modifier_of_spelling = function
+    | ":optional" -> Some Optional
+    | ":personal" -> Some Personal
+    | _ -> None
+
+  let spelling_of_modifier = function
+    | Optional -> ":optional"
+    | Personal -> ":personal"
+
+  (* Canonical decimal: 0 or a positive integer, no sign, no leading zero.
+     The negative spelling is only produced by [to_csexp] for a hand-built
+     value, and this reader refuses it. *)
+  let parse_version atom =
+    let len = String.length atom in
+    let is_digit c = c >= '0' && c <= '9' in
+    let rec all_digits i = i >= len || (is_digit atom.[i] && all_digits (i + 1)) in
+    if len = 0 then Error (Bad_version atom)
+    else if not (all_digits 0) then Error (Bad_version atom)
+    else if len > 1 && atom.[0] = '0' then Error (Bad_version atom)
+    else (
+      (* The digits check above already excludes signs, separators and a
+         leading zero, so the only remaining refusal is a value that does
+         not fit in an [int]; it is a bad version, not an exception. *)
+      match int_of_string_opt atom with
+      | None -> Error (Bad_version atom)
+      | Some version -> Ok version)
+
+  let parse_modifiers rest =
+    let rec go seen acc = function
+      | [] -> Ok (List.rev acc)
+      | Csexp.Atom spelling :: tl -> (
+          match modifier_of_spelling spelling with
+          | None -> Error (Bad_modifier spelling)
+          | Some modifier ->
+              if List.mem modifier seen then Error (Bad_modifier spelling)
+              else go (modifier :: seen) (modifier :: acc) tl)
+      | _ -> Error (Malformed "a modifier is written as an atom")
+    in
+    go [] [] rest
+
+  let parse_field = function
+    | Csexp.List (Csexp.Atom name :: Csexp.Atom type_spelling :: rest) ->
+        if String.equal name "" then Error (Malformed "field name is empty")
+        else if String.equal type_spelling ":ref" then (
+          match rest with
+          | Csexp.Atom target :: modifiers ->
+              if String.equal target "" then
+                Error (Malformed ":ref needs a non-empty schema name")
+              else (
+                match parse_modifiers modifiers with
+                | Error _ as error -> error
+                | Ok modifiers -> Ok { name; typ = Ref target; modifiers })
+          | _ -> Error (Malformed ":ref needs a non-empty schema name"))
+        else if String.equal type_spelling ":list" then (
+          match rest with
+          | Csexp.Atom element :: modifiers -> (
+              match atom_type_of_spelling element with
+              | None -> Error (Bad_type element)
+              | Some atom_type -> (
+                  match parse_modifiers modifiers with
+                  | Error _ as error -> error
+                  | Ok modifiers -> Ok { name; typ = List atom_type; modifiers }))
+          | _ -> Error (Bad_type ":list needs exactly one atom type"))
+        else (
+          match atom_type_of_spelling type_spelling with
+          | None -> Error (Bad_type type_spelling)
+          | Some atom_type -> (
+              match parse_modifiers rest with
+              | Error _ as error -> error
+              | Ok modifiers -> Ok { name; typ = Atom atom_type; modifiers }))
+    | Csexp.List (Csexp.Atom "" :: _) -> Error (Malformed "field name is empty")
+    | Csexp.List _ -> Error (Malformed "a field is an atom name and an atom type")
+    | Csexp.Atom _ -> Error (Malformed "a field is a list")
+
+  let compare_field (left : field) (right : field) =
+    String.compare left.name right.name
+
+  let normalize_modifiers modifiers =
+    let has wanted = List.exists (fun modifier -> modifier = wanted) modifiers in
+    let optional = if has Optional then [ Optional ] else [] in
+    let personal = if has Personal then [ Personal ] else [] in
+    optional @ personal
+
+  let normalize_fields fields =
+    List.stable_sort compare_field
+      (List.map
+         (fun field -> { field with modifiers = normalize_modifiers field.modifiers })
+         fields)
+
+  let first_duplicate fields =
+    let rec go = function
+      | (left : field) :: (right :: _ as rest) ->
+          if String.equal left.name right.name then Some left.name else go rest
+      | _ -> None
+    in
+    go fields
+
+  let of_csexp = function
+    | Csexp.List
+        [ Csexp.Atom "schema"; Csexp.Atom name;
+          Csexp.List [ Csexp.Atom "version"; Csexp.Atom version ];
+          Csexp.List (Csexp.Atom "fields" :: field_forms) ] ->
+        if String.equal name "" then Error (Malformed "schema name is empty")
+        else (
+          match parse_version version with
+          | Error _ as error -> error
+          | Ok version -> (
+              let rec parse_fields acc = function
+                | [] -> Ok (List.rev acc)
+                | form :: rest -> (
+                    match parse_field form with
+                    | Error _ as error -> error
+                    | Ok field -> parse_fields (field :: acc) rest)
+              in
+              match parse_fields [] field_forms with
+              | Error _ as error -> error
+              | Ok [] -> Error Empty_fields
+              | Ok fields -> (
+                  let fields = normalize_fields fields in
+                  match first_duplicate fields with
+                  | Some name -> Error (Duplicate_field name)
+                  | None -> Ok { name; version; fields })))
+    | _ ->
+        Error
+          (Malformed "expected (schema <name> (version <n>) (fields (<field> ...)))")
+
+  let render_field field =
+    let type_spelling, argument =
+      match field.typ with
+      | Atom atom_type -> (spelling_of_atom_type atom_type, [])
+      | Ref target -> (":ref", [ Csexp.Atom target ])
+      | List atom_type ->
+          (":list", [ Csexp.Atom (spelling_of_atom_type atom_type) ])
+    in
+    Csexp.List
+      (Csexp.Atom field.name :: Csexp.Atom type_spelling :: argument
+      @ List.map
+          (fun modifier -> Csexp.Atom (spelling_of_modifier modifier))
+          field.modifiers)
+
+  let to_csexp (schema : schema) =
+    let fields = normalize_fields schema.fields in
+    Csexp.List
+      [ Csexp.Atom "schema"; Csexp.Atom schema.name;
+        Csexp.List
+          [ Csexp.Atom "version"; Csexp.Atom (string_of_int schema.version) ];
+        Csexp.List (Csexp.Atom "fields" :: List.map render_field fields) ]
+end
