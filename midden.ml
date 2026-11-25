@@ -337,6 +337,11 @@ module Schema = struct
   let compare_field (left : field) (right : field) =
     String.compare left.name right.name
 
+  (* [field_is name field] pins the record argument: [name] is a label
+     shared with [schema], so an unannotated lambda would be read as a
+     schema rather than a field. *)
+  let field_is name (field : field) = String.equal field.name name
+
   let normalize_modifiers modifiers =
     let has wanted = List.exists (fun modifier -> modifier = wanted) modifiers in
     let optional = if has Optional then [ Optional ] else [] in
@@ -535,7 +540,8 @@ module Schema = struct
         | Ok entries ->
             let keys = List.sort String.compare (List.map fst entries) in
             let expected =
-              List.sort String.compare (List.map (fun field -> field.name) schema.fields)
+              List.sort String.compare
+                (List.map (fun (field : field) -> field.name) schema.fields)
             in
             if keys <> expected then
               Error (Bad_document "document fields do not match the source schema")
@@ -565,17 +571,17 @@ module Schema = struct
      with a field that already exists, does not apply. *)
   let apply_step (fields, entries) = function
     | Rename (old_name, new_name) -> (
-        match List.find_opt (fun field -> String.equal field.name old_name) fields with
+        match List.find_opt (field_is old_name) fields with
         | None ->
             Error (Step_failed (Printf.sprintf "rename has no field %S" old_name))
         | Some _ ->
-            if List.exists (fun field -> String.equal field.name new_name) fields
+            if List.exists (field_is new_name) fields
             then Error (Step_failed (Printf.sprintf "rename to existing field %S" new_name))
             else
               let fields =
                 List.map
-                  (fun field ->
-                    if String.equal field.name old_name then { field with name = new_name }
+                  (fun (field : field) ->
+                    if field_is old_name field then { field with name = new_name }
                     else field)
                   fields
               in
@@ -587,7 +593,7 @@ module Schema = struct
               in
               Ok (fields, entries))
     | Add (name, atom_type, default) ->
-        if List.exists (fun field -> String.equal field.name name) fields then
+        if List.exists (field_is name) fields then
           Error (Step_failed (Printf.sprintf "add to existing field %S" name))
         else
           let default_value =
@@ -613,9 +619,9 @@ module Schema = struct
                 ( { name; typ = Atom atom_type; modifiers = [] } :: fields,
                   (name, Csexp.Atom default) :: entries ))
     | Drop name ->
-        if List.exists (fun field -> String.equal field.name name) fields then
+        if List.exists (field_is name) fields then
           Ok
-            ( List.filter (fun field -> not (String.equal field.name name)) fields,
+            ( List.filter (fun (field : field) -> not (field_is name field)) fields,
               List.filter (fun (key, _) -> not (String.equal key name)) entries )
         else Error (Step_failed (Printf.sprintf "drop has no field %S" name))
 

@@ -29,6 +29,10 @@ let error_tag = function
   | Schema.Bad_type _ -> "Bad_type"
   | Schema.Bad_modifier _ -> "Bad_modifier"
   | Schema.Empty_fields -> "Empty_fields"
+  | Schema.Unsupported_step _ -> "Unsupported_step"
+  | Schema.Lens_source _ -> "Lens_source"
+  | Schema.Step_failed _ -> "Step_failed"
+  | Schema.Bad_document _ -> "Bad_document"
 
 let parse form = Schema.of_csexp form
 
@@ -61,6 +65,7 @@ let card_schema =
     {
       name = "card";
       version = 1;
+      lens = None;
       fields =
         [
           { name = "lane"; typ = Ref "lane"; modifiers = [] };
@@ -172,6 +177,7 @@ let check_normalizes_hand_built () =
       {
         name = "card";
         version = 1;
+        lens = None;
         fields =
           [
             { name = "notes"; typ = Atom String;
@@ -186,6 +192,7 @@ let check_normalizes_hand_built () =
       {
         name = "card";
         version = 1;
+        lens = None;
         fields =
           [
             { name = "lane"; typ = Ref "lane"; modifiers = [] };
