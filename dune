@@ -33,3 +33,11 @@
  (name schema_conformance)
  (modules schema_conformance)
  (libraries midden))
+
+; Independent conformance tests for immutable values
+; (spec.midden.borg.log#log/values-tests). Black-box: they consume
+; Midden.Values through add/get/mem/kind_of_string/string_of_kind only.
+(test
+ (name values_conformance)
+ (modules values_conformance)
+ (libraries midden))
