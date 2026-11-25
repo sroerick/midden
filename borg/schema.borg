@@ -59,6 +59,70 @@
          family beside the s-expressions everything else speaks).
     |))
    )
+   (subsection csexp
+    (doc "The canonical encoder and decoder")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (details
+     (doc (|
+          Implement the encoding above in the midden package. The
+          public surface is one value type and two total operations:
+
+            Midden.Csexp.encode : t -> string
+            Midden.Csexp.decode : string -> (t, error) result
+
+          The value type distinguishes atoms from lists and carries no
+          inferred OCaml types; the schema layer decides what an atom
+          means. Atoms are byte strings. Lists preserve order.
+
+          Encoding never reorders a list. Atoms are byte strings and the
+          encoder does not interpret keys or numbers: the schema layer
+          decides what an atom means and is responsible for canonical
+          record order, including refusing duplicate keys before it
+          builds a value.
+
+          Decoding rejects trailing bytes, truncated atoms, and
+          over-long length prefixes with a structured error. It does
+          not accept the RFC whitespace forms: one value has exactly
+          one accepted byte string.
+
+          This node establishes the encoder and decoder and its build
+          command. It does not add a new test file.
+     |))
+    )
+    (verify
+     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
+   )
+   (subsection csexp-tests
+    (doc "Independent conformance tests for the canonical encoding")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind test)
+     (depends "spec.midden.borg.schema#schema/encoding/csexp")
+     (depends "spec.midden.borg.interface#interface/library/package-smoke"))
+    (details
+     (doc (|
+          Add the independent conformance suite for Midden.Csexp. It
+          covers the encoding decision above rather than the encoder's
+          internals:
+
+            - canonical vectors for atoms, empty lists, and nested lists
+            - decode(encode v) = v for each vector
+            - the same logical value always produces the same bytes and
+              therefore the same hash
+            - list order is preserved: (a b) and (b a) are different
+              byte strings
+            - a non-canonical spelling (whitespace, trailing bytes,
+              truncated atom) is refused by decode
+     |))
+    )
+    (verify
+     (test "dune runtest --root=. midden runs the csexp conformance tests from the monorepo root")
+     (test "a non-canonical form is refused by decode rather than accepted as an equivalent value"))
+   )
   )
   (subsection lenses
    (doc "Evolving a schema without a migration")
