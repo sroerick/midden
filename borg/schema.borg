@@ -40,6 +40,83 @@
          An app that truly wants no shape uses :any and says so.
     |))
    )
+   (subsection form
+    (doc "The schema-form reader and validator")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (details
+     (doc (|
+          Implement the schema form above as Midden.Schema in the midden
+          library. The public surface is:
+
+            type field_type =
+              | String | Int | Bool | Time | Bytes
+              | Ref of string
+              | List of field_type
+              | Any
+            type modifier = Optional | Personal
+            type field = { name : string; typ : field_type; modifiers : modifier list }
+            type schema = { name : string; version : int; fields : field list }
+            type error =
+              | Malformed of string
+              | Bad_version of string
+              | Duplicate_field of string
+              | Bad_type of string
+              | Bad_modifier of string
+              | Empty_fields
+            val of_csexp : Csexp.t -> (schema, error) result
+            val to_csexp : schema -> Csexp.t
+            val string_of_error : error -> string
+
+          A form is (schema <name> (version <n>) (fields (<field> ...))).
+          It has exactly one name, one version form, and one fields form;
+          any other shape is Malformed. <n> is canonical decimal: no sign
+          and no leading zero. A field
+          is (<name> <type> [<argument>] <modifier>*). Atom types carry no
+          argument; :ref carries one schema-name atom; :list carries one
+          atom type. Nested list types are refused in this leaf and need a
+          later reviewed extension.
+
+          Unknown types, unknown or duplicate modifiers, duplicate field
+          names, and empty fields are refused with the structured error.
+          to_csexp emits fields sorted by the byte order of their names and
+          modifiers in the order optional then personal, so one logical
+          schema has one byte form. This node does not hash or register the
+          schema and does not add a test file.
+     |))
+    )
+    (verify
+     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
+   )
+   (subsection form-tests
+    (doc "Independent conformance tests for the schema form")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind test)
+     (depends "spec.midden.borg.schema#schema/declaration/form"))
+    (details
+     (doc (|
+          Add an independent black-box suite for Midden.Schema. It covers
+          the form decision above:
+
+            - the card example parses; to_csexp then of_csexp yields the
+              same schema value
+            - every atom type and :ref/:list parse
+            - fields supplied out of order serialize in byte-sorted name
+              order, and modifiers serialize optional then personal
+            - duplicate field names, unknown types, unknown or duplicate
+              modifiers, a non-canonical version, and empty fields are
+              refused with the named error
+            - a malformed top-level form is refused, not coerced
+     |))
+    )
+    (verify
+     (test "dune runtest --root=. midden runs the schema-form conformance tests from the monorepo root")
+     (test "a malformed field or modifier is refused rather than coerced"))
+   )
   )
   (subsection encoding
    (doc "One canonical byte encoding for every value")
