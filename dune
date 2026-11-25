@@ -16,3 +16,11 @@
  (name csexp_conformance)
  (modules csexp_conformance)
  (libraries midden))
+
+; Independent conformance tests for canonical records
+; (schema/encoding/canonical-record-tests). Black-box: they consume
+; Midden.Record and Midden.Csexp through their public operations only.
+(test
+ (name record_conformance)
+ (modules record_conformance)
+ (libraries midden))
