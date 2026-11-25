@@ -292,6 +292,11 @@ let check_step_refusals () =
        [ form [ atom "add"; atom "p"; atom ":int"; atom "+1" ] ]
        (both @ [ field "p" ":int" [] ]))
     document "Step_failed";
+  expect_lens_refused "a negative-zero :int default" order_source
+    (target
+       [ form [ atom "add"; atom "p"; atom ":int"; atom "-0" ] ]
+       (both @ [ field "p" ":int" [] ]))
+    document "Step_failed";
   expect_lens_refused "a :bool default that is not true or false" order_source
     (target
        [ form [ atom "add"; atom "p"; atom ":bool"; atom "yes" ] ]

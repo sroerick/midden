@@ -522,6 +522,7 @@ module Schema = struct
         in
         if not (all_digits start) then false
         else if len - start > 1 && atom.[start] = '0' then false
+        else if start = 1 && len - start = 1 && atom.[start] = '0' then false
         else true
 
   (* A document read under a schema is a canonical record: a list of
