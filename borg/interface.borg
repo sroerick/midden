@@ -26,6 +26,42 @@
            define-projection form / status / rebuild
     |))
    )
+   (subsection package
+    (doc "The minimal public package shape, not the whole interface")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (details
+     (doc (|
+          Establish the public midden dune package/project shape selected
+          by interface.library, with a minimal library entry point and its
+          native build command. This node does not implement the operations
+          above and does not add a new test file.
+     |))
+    )
+    (verify
+     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
+   )
+   (subsection package-smoke
+    (doc "An independent smoke test for the package entry point")
+    (status planned)
+    (execution
+     (scope m1)
+     (kind test)
+     (depends "spec.midden.borg.interface#interface/library/package"))
+    (details
+     (doc (|
+          Add the first independent midden test file and prove that the
+          package exposes its minimal entry point. This is a separate test
+          node because greenfield midden has no existing test file to
+          receive the one-line exemption.
+     |))
+    )
+    (verify
+     (test "dune runtest --root=. midden runs the package smoke test from the monorepo root")
+     (test "removing or renaming the minimal package entry point makes the smoke test fail"))
+   )
   )
   (subsection agent-surface
    (doc "Self-describing, attributed, one error shape")
