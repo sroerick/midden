@@ -368,7 +368,7 @@
    (execution
     (scope m1)
     (kind test)
-    (depends "spec.midden.borg.schema#schema/declaration/lenses")
+    (depends "spec.midden.borg.schema#schema/lenses")
     (depends "spec.midden.borg.schema#schema/encoding/canonical-record"))
    (details
     (doc (|
