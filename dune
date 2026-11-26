@@ -1,6 +1,7 @@
 (library
  (name midden)
- (modules midden csexp record schema values)
+ (modules midden csexp record schema values
+          log_commits log_ordering log_refs borge_binding)
  (libraries digestif))
 
 ; The first independent midden test: proves the package exposes its
