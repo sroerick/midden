@@ -8,6 +8,9 @@
   (subsection default-views
    (doc "Every schema gets a typed table for free")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          Registering a schema creates its DEFAULT VIEW: one row per
@@ -32,12 +35,56 @@
 
          This is the "declare a schema, get tables" promise. An app or
          agent that needs nothing more writes no projection at all.
+
+         M1 CUT. Implement the column plan as Midden.Default_views, the
+         pure part of writing the table; the DDL and the swap are the
+         store's. The public surface is:
+
+           type sql_type =
+             | Text | Bigint | Boolean | Timestamptz | Bytea
+             | Uuid | Jsonb | Array of sql_type
+           type column = { name : string; typ : sql_type; nullable : bool }
+           type error = Clash of string
+           val column_plan : Midden.Schema.schema -> (column list, error) result
+           val string_of_sql_type : sql_type -> string
+           val string_of_error : error -> string
+
+         column_plan emits one column per field in the schema's own
+         order, omitting every field that carries :personal. Omission is
+         not an error: this is the personal-data rule below, applied at
+         the default view. nullable is true exactly when the field
+         carries :optional. The type map is the table above: ref is Uuid,
+         List t is Array of t's type for every atom type except Any, and
+         List Any is Jsonb.
+
+         It then appends the metadata columns, non-nullable and in this
+         order: entity Uuid, seq Bigint, author Text, at Timestamptz. A
+         projected field named entity, seq, author or at would produce
+         two columns with one name, so that is Clash naming the first
+         such field in schema order. The :personal omission happens
+         before this check, so a personal field of that name cannot
+         clash. This is the default view's one refusal, and the reason a
+         schema field may not shadow a metadata name.
+
+         string_of_sql_type renders the Postgres spelling: text, bigint,
+         boolean, timestamptz, bytea, uuid, jsonb, and t[] for an array
+         (so Array Text is text[]). string_of_error names the field that
+         clashed.
+
+         The module does not write DDL, choose a table name, or swap
+         anything, and it does not add a test file: a follow-up
+         default-views-tests leaf owns the black-box suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection declarative
    (doc "A form, not a program, for the common cases")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          (projection open-cards
@@ -46,17 +93,105 @@
            (columns name lane priority (owner author))
            (index (lane priority)))
 
-         Clauses: reads (schema + version), where (a predicate over
-         one document's fields), columns (fields, optionally renamed;
-         commit metadata author/at/seq are available), index (column
-         lists to index), and aggregate (see contract).
+         Clauses: reads (schema + version), group (the fields an
+         aggregate is counted per), where (a predicate over one
+         document's fields), columns (fields, optionally renamed; commit
+         metadata author/at/seq are available), index (column lists to
+         index), and aggregate (see contract).
 
          A declarative form compiles to a native projection program.
          Its program hash is the hash of the compiled form, so two
          identical declarations are the same projection. Agents write
          this form. Programs are for what it cannot express.
+
+         M1 CUT. Implement the form reader as Midden.Declarative; the
+         compiler and the table are the store's. The public surface is:
+
+           type cmp = Eq | Ne | Lt | Le | Gt | Ge
+           type literal = Str of string | Int of int | Bool of bool | Null
+           type predicate =
+             | Compare of string * cmp * literal
+             | Not of predicate
+             | And of predicate list
+             | Or of predicate list
+           type column =
+             | Field of string
+             | Renamed of { output : string; source : string }
+           type aggregate = Count | Sum of string
+           type t = {
+             name : string; schema : string; version : int;
+             group : string list;
+             where : predicate option;
+             columns : column list;
+             index : string list list;
+             aggregates : aggregate list;
+           }
+           type error = Malformed of string | Not_retractable of string
+           val of_csexp : Midden.Csexp.t -> (t, error) result
+           val to_csexp : t -> Midden.Csexp.t
+           val form_hash : t -> string
+           val string_of_error : error -> string
+
+         A form is (projection <name> (reads <schema> <version>)
+         (group <field>...)? (where <predicate>)? (columns
+         <column>...)? (index (<column>...)...)? (aggregate
+         (<aggregate>)...)?), with the clauses in that written order, at
+         most once each. reads is required; the rest are optional. An
+         unknown, repeated or out-of-order clause, an empty name, a
+         missing reads, a version that is not a non-negative canonical
+         decimal, a repeated field in group, and two columns with the
+         same output name are Malformed. Version 0 is legal: a projection
+         may read a v0 schema. An empty group, columns or index clause is
+         Malformed too: a clause that carries nothing is a mistake, and
+         to_csexp omits an absent clause rather than writing an empty
+         one.
+
+         A column is a bare field atom, or (output source) to rename, as
+         in the columns clause above; output and source are both
+         non-empty, and a group field is a non-empty atom. A predicate is
+         (= f l), (!= f l), (< f l), (<= f l), (> f l), (>= f l),
+         (not p), (and p...), or (or p...). A literal atom is classified
+         once, in this order: a pair of surrounding double quotes is Str
+         with the quotes removed and the inner bytes kept; true and false
+         are Bool; null is Null; a canonical integer (an optional -,
+         digits, no leading zero) is Int, refusing -0 and any value that
+         does not fit an OCaml int as Malformed; anything else is
+         Malformed, because a bare word is a field reference, not a
+         literal. A Str therefore never spells a reserved atom.
+
+         An aggregate is (count) or (sum <field>), where field is a
+         non-empty atom; (min ...), (max ...) and (distinct ...) are
+         Not_retractable, naming the aggregate, because retracting them
+         needs state the row does not hold. Any other aggregate, a
+         (count x) carrying an argument, and an empty (aggregate) are
+         Malformed. group names source fields; index names output
+         columns (a column from columns, or author, at or seq); whether
+         a named field or column exists at that schema version is the
+         store's check, not this reader's.
+
+         to_csexp re-renders the parsed form in the canonical clause
+         order, emitting a clause only when it carries something:
+         columns as a bare atom for Field and (output source) for
+         Renamed, group and index as atoms and atom lists, aggregates as
+         (count) and (sum <field>), predicates in the written shape, and
+         Str always wrapped in double quotes. That spelling is the
+         canonical one: two forms that read the same render byte-equal.
+
+         form_hash is sha256 of Csexp.encode (to_csexp t), lowercase
+         hex. It identifies the declaration: two identical forms collapse
+         to one projection, and whitespace or clause spelling cannot move
+         it. Order inside a clause is meaningful and does move it, because
+         a rename, a column order or an aggregate order is part of the
+         declaration. The compiler's program hash remains the hash of the
+         program it emits; because this reading is canonical, two
+         identical forms emit the same program and so hash the same. The
+         module does not compile to a program, evaluate the predicate,
+         read the log, or add a test file: a follow-up declarative-tests
+         leaf owns the black-box suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection joins
    (doc "Projections are single-schema; joins happen at read time in Postgres")
@@ -91,6 +226,9 @@
   (subsection contract
    (doc "What a projection program receives and returns")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          (projection cards-by-lane
@@ -132,8 +270,72 @@
          version). The output table is named from that identity, and a
          stable view name points at the live one. Readers query the
          stable name.
+
+         M1 CUT. Implement the row operations and their application as
+         Midden.Projection, in memory; the Postgres table, the program
+         call and the cursor are the store's. The public surface is:
+
+           type meta = {
+             seq : int; entity : string; author : string;
+             actor : string option; reason : string option;
+             tx : string; at : string;
+           }
+           type step = {
+             before : Midden.Csexp.t option;
+             after : Midden.Csexp.t option;
+             meta : meta;
+           }
+           type value =
+             | Text of string | Int of int | Bool of bool | Null
+             | Array of value list | Json of string
+           type row = (string * value) list
+           type op =
+             | Upsert of string * row
+             | Delete of string
+             | Add of { key : string; column : string; delta : int }
+             | Subtract of { key : string; column : string; delta : int }
+           type t
+           type error =
+             | Missing_row of string
+             | Type_mismatch of { key : string; column : string }
+           val empty : t
+           val apply : t -> op list -> (t, error) result
+           val get : t -> string -> row option
+           val fold : t -> (string * row) list
+           val string_of_error : error -> string
+
+         apply folds the operations left to right, each taking effect
+         before the next; an empty list returns t unchanged. Upsert
+         replaces the whole row at the key, never merges. Delete removes
+         the row, and deleting an absent key is Ok with t unchanged,
+         because a retried step must not fail. Add and Subtract name
+         their fields, require the row to exist (Missing_row) and the
+         named column to hold Int (Type_mismatch), and change only that
+         cell: delta is added or subtracted as an OCaml int, so overflow
+         wraps rather than becoming an error. A negative delta is legal
+         in Add; Subtract exists for readability. A cell is read as the
+         first pair carrying its name, so a duplicate name in a row is
+         not refused and the first spelling wins. fold returns rows
+         sorted by key byte order and leaves each row in the pair order
+         Upsert stored.
+
+         value carries the column shapes the default view maps: Text for
+         text, timestamptz, bytea and uuid; Int and Bool for their
+         columns; Array for a typed list column; Json for jsonb; Null for
+         SQL NULL. The representation of t is an implementation detail,
+         not part of the surface: callers construct it with empty and
+         change it with apply.
+
+         The module does not read the log, call a program, lens a
+         document, or model the cursor: the store applies these
+         operations and the cursor advance in one transaction. step is
+         the shape a program receives; this module neither builds nor
+         validates it, and it does not add a test file: a follow-up
+         contract-tests leaf owns the black-box suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection failure
    (doc "A commit a projection cannot process stops that projection")
@@ -198,6 +400,9 @@
   (subsection as-of
    (doc "Historical reads")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          Entity reads accept (as-of seq): fold that entity's commits
@@ -207,8 +412,33 @@
          rebuild to N into a scratch table. It is available as an
          operation, not as a query, in v1. Datomic-style as-of on every
          query is a v2 question gated on a consumer.
+
+         M1 CUT. Implement the entity fold as Midden.As_of; the
+         scratch-table rebuild is the store's operation. The public
+         surface is:
+
+           val latest : (int * 'a) list -> at_most:int -> 'a option
+           val replay_through :
+             (int * 'a) list -> at_most:int -> (int * 'a) list
+
+         latest returns the value at the greatest seq not above at_most,
+         or None when no commit qualifies. replay_through returns every
+         pair not above at_most, ascending by seq, and keeps every pair:
+         it does not deduplicate. seq is the only key both functions
+         sort by, so an unsorted slice of the log is fine. A repeated seq
+         is a caller error; when one is supplied the two still decide
+         deterministically, by treating the input as a stable sort on
+         seq: replay_through keeps each pair in input order among equals,
+         and latest takes the last of that group. With a duplicate seq,
+         then, the result depends on input order, and only that tie does.
+
+         Neither function reads the log or knows the store, and neither
+         adds a test file: a follow-up as-of-tests leaf owns the
+         black-box suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection evaluators
    (doc "Pluggable: tuna is the verified tier, native OCaml the trusted tier")
