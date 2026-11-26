@@ -340,6 +340,9 @@
   (subsection failure
    (doc "A commit a projection cannot process stops that projection")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          If a program refuses, errors, or exhausts fuel on a commit,
@@ -356,12 +359,54 @@
 
          Other projections keep running. One bad projection never
          blocks the log or other readers.
+
+         M1 CUT. Implement the halt decision as Midden.Health; the
+         projector loop and the table belong to the store. The public
+         surface is:
+
+           type t =
+             | Healthy of int
+             | Unhealthy of { seq : int; entity : string; error : string }
+           val healthy : int -> t
+           val fail : t -> seq:int -> entity:string -> error:string -> t
+           val last_good : t -> int
+           val is_healthy : t -> bool
+           val string_of : t -> string
+
+         healthy 0 is the empty projection: nothing applied yet, and seq
+         starts at 1 (log.ordering). Healthy n means the projection has
+         applied every commit through seq n. fail on a Healthy n pins
+         Unhealthy at the failing seq with the entity and the error, and
+         last_good is then seq - 1: the table serves as of the last
+         commit it did apply. A fail whose seq is not greater than the
+         healthy cursor is ignored and returns the same Healthy n,
+         because nothing was applied at or below it and last_good must
+         not move backwards; in particular fail on an Unhealthy value
+         returns it unchanged, because the first failure is the halt
+         point and there is no skip operator. is_healthy is true only for
+         Healthy. The seq carried by Unhealthy is the commit that could
+         not be applied, never a later one.
+
+         string_of renders a diagnostic sentence: "healthy through seq N"
+         for Healthy, and "unhealthy at seq N for <entity>: <error>" for
+         Unhealthy. It is for logs, not for parsing.
+
+         The module does not read the log, run a program, make a table
+         unavailable, or recover: recovery is a new version built by
+         rebuild-and-swap, and the read side consults this state through
+         read-your-writes. It does not add a test file: a follow-up
+         failure-tests leaf owns the suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection personal-data
    (doc "Projections never hold plaintext personal fields")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          Excision (log.deletion) destroys a key so personal values
@@ -376,12 +421,51 @@
 
          Reading a personal field is an entity read by id, which
          decrypts at read time and fails cleanly after excision.
+
+         M1 CUT. Implement the projection-side policy as
+         Midden.Personal. Key storage and rotation, which excision
+         depends on, are log.deletion's OPEN design and are not this
+         module's. The public surface is:
+
+           type error = Personal_field of string
+           val is_personal : Midden.Schema.schema -> string -> bool
+           val projectable :
+             Midden.Schema.schema -> string -> (unit, error) result
+           val handle : entity:string -> field:string -> string
+
+         is_personal answers whether one of the schema's fields carries
+         :personal; an unknown field name is not personal, because field
+         existence is the schema reader's check. projectable is the
+         definition-time refusal, and it is called on every field name the
+         projection actually reads: a predicate's field, a group field, a
+         sum's field, and a column's source (Renamed carries output and
+         source; the output name is not a field and is not checked).
+         Naming a personal field there is Personal_field with that name,
+         and every other name is Ok (). Index names output columns, and a
+         column whose source is personal has already been refused, so
+         index needs no separate check.
+
+         handle is the opaque token a program sees in place of a
+         personal value: sha256 of the entity, one 0x00 byte, and the
+         field name, lowercase hex. It is stable per (entity, field), so
+         a program can group or join on identity, and it is derived from
+         the names rather than the plaintext, so it says nothing about
+         the value. Excision does not change it for that reason.
+
+         The module does not read a value, encrypt or decrypt, mint or
+         rotate a key, or read the log, and it does not add a test file:
+         a follow-up personal-data-tests leaf owns the suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection rebuild-and-swap
    (doc "The replacement for migrations")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          Changing a projection (new program, new schema version, new
@@ -394,8 +478,43 @@
 
          This is the blue/green version of what a migration does. It
          costs a full replay, measured in acceptance F3.
+
+         M1 CUT. Implement the swap decision as Midden.Rebuild over an
+         abstract table; the replay and the Postgres transaction are the
+         store's. The public surface is:
+
+           type 'a t
+           type error = Busy of string | No_build of string
+           val empty : 'a t
+           val live : 'a t -> string -> 'a option
+           val previous : 'a t -> string -> 'a option
+           val begin_build : 'a t -> string -> 'a -> ('a t, error) result
+           val swap : 'a t -> string -> ('a t, error) result
+           val drop_previous : 'a t -> string -> 'a t
+
+         begin_build records a table beside the live one and refuses
+         while a build for that name is already in progress (Busy).
+         swap repoints the stable name at the built table in one step,
+         clears the build, and keeps the replaced table as previous; a
+         swap with no build is No_build. When the name had no live table
+         yet, swap is a first build and leaves previous alone. A second
+         swap before drop_previous replaces previous, so only the most
+         recently replaced table is kept: the store owns the grace window
+         and must drop before the next swap if it wants both.
+         drop_previous forgets the replaced table and leaves the live one
+         alone, and with nothing to drop it returns t unchanged. live and
+         previous answer None for a name with no such table.
+
+         Readers see either the old table or the new one and never a
+         mix, because the repoint is one value. The module does not
+         replay commits, run a program, write DDL, recreate join views,
+         or choose a grace window: those happen in the store's one
+         transaction. It does not add a test file: a follow-up
+         rebuild-and-swap-tests leaf owns the suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection as-of
    (doc "Historical reads")
@@ -470,6 +589,9 @@
   (subsection subscriptions
    (doc "Reacting to changes")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          A subscriber is a named cursor plus a filter (schema names).
@@ -480,12 +602,57 @@
 
          This formalizes what pp agents already do by hand (see
          pp/borge/agent-native.borg: cursor rows over data_rows).
+
+         M1 CUT. Implement the cursor decision as Midden.Subscriptions.
+         The public surface is:
+
+           type cursor = {
+             name : string; after : int; schemas : string list;
+           }
+           type t
+           type error =
+             | Duplicate_cursor of string
+             | Unknown_cursor of string
+             | Stale_ack of { name : string; have : int; got : int }
+           val empty : t
+           val subscribe :
+             t -> name:string -> after:int -> schemas:string list ->
+             (t, error) result
+           val pending :
+             t -> name:string ->
+             (int * string * 'a) list -> (int * string * 'a) list
+           val ack : t -> name:string -> seq:int -> (t, error) result
+           val cursor_of : t -> string -> cursor option
+
+         subscribe records a named cursor and refuses a name already
+         taken (Duplicate_cursor). pending selects the commits whose seq
+         is greater than the cursor's after and whose schema name is in
+         its list, ascending by seq; the input is (seq, schema name,
+         payload), and an empty schemas list means every schema. An
+         unrecorded name yields the empty list rather than an error,
+         because a subscriber that never subscribed has nothing pending,
+         and cursor_of is how a caller tells the two apart. ack advances
+         one cursor, refusing an unknown name (Unknown_cursor) and a seq
+         at or below the current one (Stale_ack, naming have and got), so
+         acknowledgement only moves forward. cursor_of returns the
+         recorded cursor or None.
+
+         pending is a filter over what the caller supplies, not a read:
+         the module does not touch the log, deliver a notification, or
+         persist a cursor. A missed NOTIFY costs latency because the
+         cursor is the truth. It does not add a test file: a follow-up
+         subscriptions-tests leaf owns the suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection read-your-writes
    (doc "Projections lag; writers can wait")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          A write returns the seq it committed at. A projection read
@@ -494,8 +661,33 @@
          marker, never stale data presented as fresh. An unhealthy
          projection returns its unhealthy marker at once. Entity reads
          by id go through heads and are always current.
+
+         M1 CUT. Implement the read-side decision as
+         Midden.Read_your_writes; the waiting and the timeout belong to
+         the caller. The public surface is:
+
+           type state = Fresh | Wait | Stale | Unhealthy of int
+           val decide :
+             cursor:int -> at_least:int -> unhealthy:int option ->
+             timed_out:bool -> state
+
+         decide answers in this order: a read the projection can never
+         serve wins, and that is Unhealthy h when the projection is
+         halted at h and at_least is h or later, because h is the first
+         commit it did not apply; then a cursor at or past at_least is
+         Fresh, which includes an unhealthy projection asked for a seq it
+         already applied (the table still serves as of last_good);
+         otherwise a read that has already timed out is Stale, never
+         fresh data presented as fresh; otherwise Wait, and the caller
+         blocks and asks again. The module does not sleep, query, or own
+         a timeout: timed_out is the caller's answer to its own clock.
+
+         It does not read the log and does not add a test file: a
+         follow-up read-your-writes-tests leaf owns the suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
  )
 )
