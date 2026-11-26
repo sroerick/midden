@@ -1,0 +1,7 @@
+; Independent conformance tests for the derived head index
+; (spec.midden.borg.log#log/refs-tests). Black-box: they consume
+; Midden.Log_refs through advance/find/fold/rebuild only and assert error
+; constructors. Its own directory, so the suite never edits midden/dune.
+(test
+ (name conformance)
+ (libraries midden))
