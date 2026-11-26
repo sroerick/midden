@@ -51,12 +51,3 @@
  (name values_conformance)
  (modules values_conformance)
  (libraries midden))
-
-; TEMPORARY bootstrap rule (dropped in the next commit of this branch):
-; materialise the log_commits conformance leaf in its own directory.
-(rule
- (targets test/log_commits/conformance.ml)
- (deps log_commits_conformance.ml)
- (action
-  (copy %{deps} %{targets}))
- (mode promote))
