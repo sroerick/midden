@@ -175,6 +175,57 @@
    (verify
     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
+  (subsection commits-tests
+   (doc "Independent conformance tests for commit rows and chain hashes")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.log#log/commits"))
+   (details
+    (doc (|
+         Add a black-box suite for Midden.Log_commits. It owns one new
+         directory and nothing else:
+
+           midden/test/log_commits/dune
+             (test (name conformance) (libraries midden))
+           midden/test/log_commits/conformance.ml
+
+         The dune file sits in its own directory, so four test leaves can
+         run at once without editing midden/dune: dune runtest --root=.
+         midden already recurses into midden/test/*. The suite must not
+         edit midden/dune, midden.ml, or any module.
+
+         Cases:
+           - chain_hash returns 64 lowercase hex characters, and the same
+             inputs return the same hash twice
+           - seq is not hashed: chain_hash takes no seq argument, so two
+             calls with identical content fields agree, and two rows that
+             differ only in seq carry the same content record
+           - a published vector, derived outside this module from the
+             canonical encoding, pins the field order and the empty atom:
+               chain_hash ~prev_chain:None ~entity:"card" ~prev:None
+                 ~head:(Some "h1") ~schema:(Some "s1") ~author:"u1"
+                 ~actor:None ~reason:None ~tx:"t1"
+                 ~at:"2026-01-01T00:00:00Z"
+               = 450764ab6ce533bae2a8e4c4fb881dd5ca431390b7da9d2dd
+                 fab213cb923d3a7
+           - the same fields with prev_chain:(Some (String.make 64 '9'))
+             hash to
+             99d6d4933c892231e5ecf4a9cd0096c2247f067b0d06636d91b1
+             07b45636dc66
+           - to_record then of_record ~prev_chain round-trips a row, and
+             an absent optional comes back None
+           - of_record refuses an edited chain as Bad_chain, and refuses
+             a missing, extra, reordered or wrong-typed field, a seq
+             written 01, and a prev_chain that is not None or 64
+             lowercase hex characters, as Malformed
+    |))
+   )
+   (verify
+    (test "dune runtest --root=. midden runs the commits conformance tests")
+    (test "a row whose chain field is edited is refused as Bad_chain"))
+  )
   (subsection ordering
    (doc "Global sequence for readers, per-entity chain for writers")
    (status planned)
@@ -249,6 +300,45 @@
    (verify
     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
+  (subsection ordering-tests
+   (doc "Independent conformance tests for sequence and conflict")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.log#log/ordering"))
+   (details
+    (doc (|
+         Add a black-box suite for Midden.Log_ordering. It owns one new
+         directory and nothing else:
+
+           midden/test/log_ordering/dune
+             (test (name conformance) (libraries midden))
+           midden/test/log_ordering/conformance.ml
+
+         The dune file sits in its own directory, so four test leaves can
+         run at once without editing midden/dune. The suite must not edit
+         midden/dune, midden.ml, or any module.
+
+         Cases:
+           - a create (prev = None) on an unknown entity is accepted at
+             seq 1
+           - a write that names the current head is accepted at seq 2
+           - a write that names a stale head is refused with Conflict
+             carrying the current head, and t is unchanged
+           - a refused write does not consume a seq: the next accepted
+             write still gets the next integer
+           - two entities advance independently
+           - commits returns the accepted writes ascending by seq, and
+             next_seq is one past the last assigned seq
+           - chain is carried through unchanged: the module never
+             recomputes it
+    |))
+   )
+   (verify
+    (test "dune runtest --root=. midden runs the ordering conformance tests")
+    (test "a stale prev is refused with Conflict"))
+  )
   (subsection refs
    (doc "Entity heads are a derived index, not a second truth")
    (status planned)
@@ -300,6 +390,43 @@
    )
    (verify
     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
+  )
+  (subsection refs-tests
+   (doc "Independent conformance tests for the derived head index")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.log#log/refs"))
+   (details
+    (doc (|
+         Add a black-box suite for Midden.Log_refs. It owns one new
+         directory and nothing else:
+
+           midden/test/log_refs/dune
+             (test (name conformance) (libraries midden))
+           midden/test/log_refs/conformance.ml
+
+         The dune file sits in its own directory, so four test leaves can
+         run at once without editing midden/dune. The suite must not edit
+         midden/dune, midden.ml, or any module.
+
+         Cases:
+           - advance records a head and find returns it for that entity,
+             and find returns None for an unknown entity
+           - advance refuses an equal or lower seq with Stale_seq naming
+             entity, have and got, and leaves t unchanged
+           - fold returns heads in entity byte order
+           - rebuild from a shuffled list equals the incremental index:
+             fold (rebuild hs) is the same list as fold t built by advance
+           - rebuild refuses a duplicate seq for one entity
+           - a tombstone (head = None) round-trips through advance, find,
+             fold and rebuild
+    |))
+   )
+   (verify
+    (test "dune runtest --root=. midden runs the refs conformance tests")
+    (test "rebuild equals the incrementally advanced index under fold"))
   )
   (subsection deletion
    (doc "Tombstones, and real excision for personal data")
