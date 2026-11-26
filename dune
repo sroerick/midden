@@ -1,6 +1,6 @@
 (library
  (name midden)
- (modules midden)
+ (modules midden csexp record schema values)
  (libraries digestif))
 
 ; The first independent midden test: proves the package exposes its
