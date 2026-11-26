@@ -44,6 +44,15 @@
  (modules lens_conformance)
  (libraries midden))
 
+; Independent conformance tests for commit rows and chain hashes
+; (spec.midden.borg.log#log/commits-tests). Black-box: they consume
+; Midden.Log_commits through chain_hash/to_record/of_record only and
+; assert error constructors.
+(test
+ (name log_commits_conformance)
+ (modules log_commits_conformance)
+ (libraries midden))
+
 ; Independent conformance tests for immutable values
 ; (spec.midden.borg.log#log/values-tests). Black-box: they consume
 ; Midden.Values through add/get/mem/kind_of_string/string_of_kind only.
