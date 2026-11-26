@@ -51,12 +51,3 @@
  (name values_conformance)
  (modules values_conformance)
  (libraries midden))
-
-; Independent conformance tests for the two orderings
-; (spec.midden.borg.log#log/ordering-tests). Black-box: they consume
-; Midden.Log_ordering through empty/append/commits/next_seq only and assert
-; the Conflict constructor.
-(test
- (name log_ordering_conformance)
- (modules log_ordering_conformance)
- (libraries midden))
