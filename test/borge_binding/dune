@@ -1,0 +1,8 @@
+; Independent conformance tests for Midden.Borge_binding
+; (spec.midden.borg.schema#schema/borge-binding-tests). The suite owns this
+; directory, so its tests run without editing midden/dune; it consumes the
+; library through its public reader only.
+(test
+ (name conformance)
+ (modules conformance)
+ (libraries midden digestif))
