@@ -1,7 +1,9 @@
 (library
  (name midden)
  (modules midden csexp record schema values
-          log_commits log_ordering log_refs borge_binding)
+          log_commits log_ordering log_refs borge_binding
+          projection default_views declarative personal as_of
+          subscriptions read_your_writes health rebuild)
  (libraries digestif))
 
 ; The first independent midden test: proves the package exposes its
