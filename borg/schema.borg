@@ -400,6 +400,9 @@
   (subsection borge-binding
    (doc "Books pin schema hashes")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          A consuming project's Borge book can declare its data model:
@@ -415,8 +418,60 @@
 
          The lint rule lives with Borge, not here. This chapter owns
          the reader and the encoding it depends on.
+
+         M1 CUT. Implement the reader as Midden.Borge_binding. The public
+         surface is:
+
+           type pin = {
+             name : string; hash : string;
+             well_formed : string option; lens_total : string option;
+           }
+           type error =
+             | Malformed of string
+             | Bad_hash of string
+             | Drift of { name : string; pinned : string; registered : string }
+           val of_csexp : Midden.Csexp.t -> (pin list, error) result
+           val schema_hash : Midden.Schema.schema -> string
+           val check :
+             pin list -> (string * Midden.Schema.schema) list ->
+             (unit, error) result
+           val string_of_error : error -> string
+
+         A book form is (data-model <name> (schema "sha256:<hash>")
+         (well-formed <claim>)? (lens-total <claim>)?), with the name,
+         schema and optional claim citations in that written order and
+         each once.
+
+         of_csexp takes a book's root form list, the List at the top of
+         Csexp.decode, and returns one pin per root-level (data-model ...)
+         form in document order. Other top-level forms are otherwise
+         ignored because the rest of the book is Borge's; a (data-model
+         ...) found below the root, a repeated pin name, and an unknown,
+         repeated or out-of-order clause inside a data-model are
+         Malformed. A document with no data-model form is Ok []. Root-level
+         placement is the M1 reader's decision, not a Borge requirement.
+
+         pin.hash is the bare 64-character lowercase hex digest, with the
+         mandatory sha256: prefix stripped at parse; schema_hash produces
+         that same spelling, so pinned and registered are directly
+         comparable. An atom that lacks the sha256: prefix, or whose
+         remainder is not 64 lowercase hex characters, is Bad_hash.
+
+         schema_hash is sha256 of Midden.Csexp.encode
+         (Midden.Schema.to_csexp schema), lowercase hex, without the
+         sha256: prefix. check compares each pin's hash with the
+         registered schema of the same name: a mismatch is Drift naming
+         both, a pin whose name is not registered is Drift with the empty
+         registered string, and a repeated name in the registered list or
+         in the pin list is Malformed. A pin with no claims is accepted:
+         the missing-claim warning belongs to the Borge lint rule. This
+         node does not run that rule, does not verify claims, and does
+         not add a test file: a follow-up schema.borge-binding-tests leaf
+         owns the black-box suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
  )
 )

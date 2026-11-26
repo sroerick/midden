@@ -85,6 +85,9 @@
   (subsection commits
    (doc "One append-only row per entity write")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          commits (seq bigint PRIMARY KEY,     -- global commit sequence
@@ -115,12 +118,69 @@
          the payload. Agents writing on someone's behalf set actor.
          The interface fills reason from the caller's stated intent.
          Agents debugging data read it first.
+
+         M1 CUT. Implement the commit row and its content address as
+         Midden.Log_commits, over strings; seq allocation and the
+         conflict check belong to log.ordering. The public surface is:
+
+           type t = {
+             seq : int; entity : string; prev : string option;
+             head : string option; schema : string option;
+             author : string; actor : string option;
+             reason : string option; tx : string; at : string;
+             chain : string;
+           }
+           type error = Malformed of string | Bad_chain of string
+           val chain_hash :
+             prev_chain:string option -> entity:string ->
+             prev:string option -> head:string option ->
+             schema:string option -> author:string ->
+             actor:string option -> reason:string option ->
+             tx:string -> at:string -> string
+           val to_record : t -> Midden.Csexp.t
+           val of_record :
+             prev_chain:string option ->
+             Midden.Csexp.t -> (t, error) result
+           val string_of_error : error -> string
+
+         chain_hash is sha256 of the concatenation of prev_chain (the
+         previous commit's lowercase-hex chain, or the empty string on a
+         create) and the bytes of the canonical record of the content
+         fields: entity, prev, head, schema, author, actor, reason, tx,
+         at. It returns lowercase hex. seq is storage allocation, not
+         content, and is not hashed. An absent optional field is the
+         empty atom and is read back as None, so the empty atom is never
+         a stored value and no field distinguishes Some "" from None.
+
+         to_record renders the row, including seq and chain, as the
+         canonical record of the same field names, with the empty atom
+         for every absent optional field. The previous commit's chain is
+         not part of the row, so of_record takes the same prev_chain the
+         row was written under: it parses exactly that record in the
+         canonical byte-sorted key order that
+         schema.encoding.canonical-record defines, refuses a missing,
+         extra, reordered or wrong-typed field, a seq that is not
+         canonical decimal, and a required field that is the empty atom
+         as Malformed, then recomputes chain_hash ~prev_chain over the
+         parsed content fields and refuses a mismatch as Bad_chain. A
+         prev_chain that is neither None nor 64 lowercase hex characters
+         is Malformed; chain_hash itself does not validate its
+         arguments.
+
+         The module does not allocate seq, check prev, or read or write
+         Postgres, and does not add a test file: a follow-up
+         log.commits-tests leaf owns the black-box suite.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection ordering
    (doc "Global sequence for readers, per-entity chain for writers")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          DECISION (2026-11-24): two orderings, each doing one job.
@@ -152,12 +212,49 @@
          cross-entity projections); a Lamport or hybrid clock
          (needed only once there are multiple writers or federation;
          revisit then).
+
+         M1 CUT. Implement the two orderings as Midden.Log_ordering,
+         over a write whose content address is already computed, so it
+         does not import log.commits:
+
+           type write = {
+             entity : string; prev : string option; head : string option;
+             schema : string option; author : string;
+             actor : string option; reason : string option;
+             tx : string; at : string; chain : string;
+           }
+           type t
+           type error = Conflict of string option
+           val empty : t
+           val append : t -> write -> (int * t, error) result
+           val commits : t -> (int * write) list
+           val next_seq : t -> int
+           val string_of_error : error -> string
+
+         append assigns the next seq starting at 1 and accepts the write
+         only when the entity's current head equals prev (None on a
+         create). Otherwise it returns Conflict carrying the current
+         head and leaves t unchanged. commits returns the accepted
+         writes in seq order; next_seq is one past the last assigned
+         seq. The module does not compute the chain, validate the write
+         shape, or read or write Postgres, and does not add a test file:
+         a follow-up log.ordering-tests leaf owns the black-box suite.
+         The single-transactor advisory lock and durable seq are the
+         store's job; this module is the in-memory decision those wrap.
+         tx is carried so the store can group commits, but append does
+         not enforce transaction atomicity: the store writes one tx as
+         one transaction under the same lock.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection refs
    (doc "Entity heads are a derived index, not a second truth")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          heads (entity uuid PRIMARY KEY, head text NULL, schema text NULL, seq bigint)
@@ -169,8 +266,40 @@
          compares. An index that cannot be rebuilt from the log is a
          second truth, and second truths are rejected (tuna F9,
          adopted here).
+
+         M1 CUT. Implement the derived index as Midden.Log_refs, over
+         opaque hashes, independent of log.commits' type:
+
+           type head = {
+             entity : string; head : string option;
+             schema : string option; seq : int;
+           }
+           type t
+           type error = Stale_seq of { entity : string; have : int; got : int }
+           val empty : t
+           val advance : t -> head -> (t, error) result
+           val find : t -> string -> head option
+           val fold : t -> head list
+           val rebuild : head list -> (t, error) result
+           val string_of_error : error -> string
+
+         advance records the entity's head at seq and refuses a seq that
+         is not greater than the one already recorded for that entity.
+         find returns the recorded entry. fold returns heads sorted by
+         entity byte order, and fold is the observable equality:
+         fold (rebuild hs) equals fold t for the same commits. rebuild
+         sorts the heads by seq and folds them in that order, refusing a
+         duplicate seq for one entity exactly as advance does. The
+         module does not read commits or the store, and does not add a
+         test file: a follow-up log.refs-tests leaf owns the black-box
+         suite. In M1 ordering and refs are independent modules with
+         separate maps; the store projects one accepted write into both,
+         and rebuild must reproduce the refs index from the commits
+         alone.
     |))
    )
+   (verify
+    (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
   (subsection deletion
    (doc "Tombstones, and real excision for personal data")
