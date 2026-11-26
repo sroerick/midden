@@ -473,5 +473,56 @@
    (verify
     (test "dune build --root=. midden succeeds from a clean monorepo-root worktree"))
   )
+  (subsection borge-binding-tests
+   (doc "Independent conformance tests for book-pinned schema hashes")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.schema#schema/borge-binding"))
+   (details
+    (doc (|
+         Add a black-box suite for Midden.Borge_binding. It owns one new
+         directory and nothing else:
+
+           midden/test/borge_binding/dune
+             (test (name conformance) (libraries midden digestif))
+           midden/test/borge_binding/conformance.ml
+
+         The dune file sits in its own directory, so four test leaves can
+         run at once without editing midden/dune. The suite must not edit
+         midden/dune, midden.ml, or any module.
+
+         Build the sample forms with Midden.Csexp values rather than
+         parsing text, so the suite tests the reader and not the byte
+         encoder.
+
+         Cases:
+           - the claims R3 form parses to one pin carrying its name, the
+             bare digest, and both claim citations
+           - a pin with no claims parses, and check accepts it
+           - the sha256: prefix is stripped: pin.hash is 64 lowercase hex
+             characters and equals schema_hash of the schema it pins
+           - Bad_hash for a missing prefix, a 63-character digest, a
+             65-character digest, and uppercase hex
+           - Malformed for a missing schema clause, a repeated schema
+             clause, a claim clause written before the schema clause, an
+             unknown clause, a repeated pin name, and a data-model below
+             the root
+           - a document with no data-model form is Ok []
+           - check returns Drift naming both hashes when the pin differs
+             from the registered schema, and Drift with an empty
+             registered string when the name is not registered
+           - check refuses a repeated name in the registered list as
+             Malformed
+           - schema_hash equals the sha256 of Csexp.encode
+             (Schema.to_csexp s) computed in the test with Digestif for a
+             schema built by Schema.of_csexp
+    |))
+   )
+   (verify
+    (test "dune runtest --root=. midden runs the borge-binding conformance tests")
+    (test "a pin whose hash differs from the registered schema is Drift"))
+  )
  )
 )
