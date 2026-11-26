@@ -20,6 +20,7 @@ let failf fmt =
 
 let atom spelling = Csexp.Atom spelling
 let form items = Csexp.List items
+(* Renders a form for a failure message, so a refused sample is diagnosable. *)
 let show value = Printf.sprintf "%S" (Csexp.encode value)
 
 let error_tag = function
@@ -148,7 +149,9 @@ let check_prefix_stripped () =
 let expect_bad_hash label spelling =
   let document = book [ data_model "card" spelling ] in
   match Borge_binding.of_csexp document with
-  | Ok pins -> failf "%s was accepted as %d pin(s)" label (List.length pins)
+  | Ok pins ->
+      failf "%s was accepted as %d pin(s): %s" label (List.length pins)
+        (show document)
   | Error error ->
       let actual = error_tag error in
       if actual <> "Bad_hash" then
@@ -164,7 +167,9 @@ let check_bad_hash () =
 
 let expect_malformed label document =
   match Borge_binding.of_csexp document with
-  | Ok pins -> failf "%s was accepted as %d pin(s)" label (List.length pins)
+  | Ok pins ->
+      failf "%s was accepted as %d pin(s): %s" label (List.length pins)
+        (show document)
   | Error error ->
       let actual = error_tag error in
       if actual <> "Malformed" then
