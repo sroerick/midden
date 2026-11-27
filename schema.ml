@@ -530,6 +530,41 @@ let apply_steps (fields, entries) steps =
   in
   go (fields, entries) steps
 
+(* [lens_total source target] is the structural half of [apply_lens]: it
+   checks the from clause and the field transformation without needing a
+   document. Registration needs this check even when the schema has no
+   rows yet, so a lens that could never produce the target fields is
+   refused before it is stored. *)
+let lens_total (source : schema) (target : schema) =
+  match target.lens with
+  | None ->
+      Error
+        (Lens_source
+           (Printf.sprintf "schema %S has no from clause" target.name))
+  | Some (previous, steps) ->
+      if not (String.equal source.name target.name) then
+        Error
+          (Lens_source
+             (Printf.sprintf "lens for %S cannot be applied to %S" target.name
+                source.name))
+      else if source.version <> previous then
+        Error
+          (Lens_source
+             (Printf.sprintf "lens starts at version %d, source is version %d"
+                previous source.version))
+      else (
+        match apply_steps (source.fields, []) steps with
+        | Error _ as error -> error
+        | Ok (fields, _) ->
+            if fields = [] then
+              Error (Step_failed "the lens leaves the record with no fields")
+            else if normalize_fields fields <> normalize_fields target.fields then
+              Error
+                (Lens_source
+                   (Printf.sprintf "the steps do not produce the fields of %S"
+                      target.name))
+            else Ok ())
+
 (* [apply_lens source target document] walks the target's from clause
    forward from [source] over one canonical record. The source must be
    the schema the clause names, every step must apply, and the steps
