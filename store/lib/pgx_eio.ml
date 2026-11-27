@@ -149,10 +149,11 @@ module Thread = struct
   let getlogin () =
     try (Unix.getpwuid (Unix.getuid ())).Unix.pw_name with _ -> "midden"
 
-  (* pgx's debug channel announces that optional TLS support is absent on
-     every connection. The dev cluster is a local unix socket, so the
-     notice is noise rather than an actionable warning. *)
-  let debug _ = ()
+  (* Keep pgx's connection notice visible. TLS is not compiled in, so a
+     TCP host would be plaintext; the operator must not have that fact
+     hidden. The unix-socket development cluster makes it repeated noise,
+     which is preferable to silence. *)
+  let debug message = prerr_endline ("[pgx_eio] " ^ message)
 
   module Sequencer = struct
     type 'a monad = 'a t

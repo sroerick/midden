@@ -194,8 +194,9 @@ let first_duplicate fields =
   in
   go fields
 
-(* Canonical decimal for an int: an optional '-' for a negative value, no
-   leading zero, and no lone '-'. *)
+(* Canonical decimal for an int64-backed :int column: an optional '-' for
+   a negative value, no leading zero, no lone '-', and a value that fits
+   PostgreSQL bigint (the default-view mapping). *)
 let canonical_int atom =
   let len = String.length atom in
   let is_digit c = c >= '0' && c <= '9' in
@@ -210,7 +211,7 @@ let canonical_int atom =
       if not (all_digits start) then false
       else if len - start > 1 && atom.[start] = '0' then false
       else if start = 1 && len - start = 1 && atom.[start] = '0' then false
-      else true
+      else Int64.of_string_opt atom <> None
 
 let parse_step = function
   | Csexp.List [ Csexp.Atom "rename"; Csexp.Atom old_name; Csexp.Atom new_name ] ->

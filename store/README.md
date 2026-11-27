@@ -39,8 +39,8 @@ PostgreSQL 13 and later.
 - `Store.get` returns the live document and attribution.
 - `Store.history` returns the entity's commits newest first.
 - `Store.heads` and `Store.head` expose the derived head index.
-- `Store.rebuild_heads` drops nothing itself; it recomputes the head index
-  from commits.
+- `Store.rebuild_heads` deletes the head rows and recomputes them from
+  commits.
 - `Store.rebuild_default_view` deletes and replays one default view from
   live heads through the same projection code.
 
@@ -57,6 +57,9 @@ PostgreSQL 13 and later.
 - `Store.put` writes one commit. The `tx [...] -> all or nothing` operation
   is not exposed yet.
 - A single put may not move an existing entity to a different schema.
+- `:optional` fields must still be present in a document; the book does not
+  yet define an absent-field or SQL-NULL document spelling.
+- `:int` is PostgreSQL `bigint`, so document values must fit `int64`.
 - Projection execution, declarative forms, join views, subscriptions,
   tombstone writes, backup/restore, encryption, and crypto-shredding are not
   part of this slice.

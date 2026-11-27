@@ -321,6 +321,11 @@ let check_document_conformance () =
        [ form [ atom "a"; atom "not-an-int" ]; form [ atom "b"; atom "true" ];
          form [ atom "c"; list_form ] ])
     "Bad_document";
+  expect_lens_refused "an :int value outside int64" source target
+    (form
+       [ form [ atom "a"; atom "999999999999999999999999" ];
+         form [ atom "b"; atom "true" ]; form [ atom "c"; list_form ] ])
+    "Bad_document";
   expect_lens_refused "a non-boolean :bool value" source target
     (form
        [ form [ atom "a"; atom "1" ]; form [ atom "b"; atom "yes" ];

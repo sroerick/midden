@@ -28,6 +28,7 @@ type error =
   | Unknown_schema of string
   | Invalid_document of Schema.error
   | Bad_entity of string
+  | Bad_attribution of string
   | Schema_change of { entity : string; current : string; requested : string }
   | Schema_conflict of { name : string; registered : string; requested : string }
   | Unsupported_default_view of string
@@ -41,6 +42,7 @@ let string_of_error = function
   | Unknown_schema hash -> Printf.sprintf "schema %S is not registered" hash
   | Invalid_document error -> Schema.string_of_error error
   | Bad_entity entity -> Printf.sprintf "%S is not a valid entity UUID" entity
+  | Bad_attribution detail -> Printf.sprintf "bad attribution: %s" detail
   | Schema_change { entity; current; requested } ->
       Printf.sprintf
         "entity %s is committed under schema %s; this slice cannot change it \
@@ -87,10 +89,15 @@ let sha256 text = Digestif.SHA256.(to_hex (digest_string text))
 let quote_identifier name =
   "\"" ^ String.concat "\"\"" (String.split_on_char '"' name) ^ "\""
 
-let valid_entity entity =
-  match Uuidm.of_string entity with Some _ -> true | None -> false
+(* PostgreSQL stores uuid canonically. Canonicalize before the conflict
+   check, chain hash, and insert so a caller's uppercase spelling cannot
+   produce a chain hash over bytes the stored row does not hold. *)
+let canonical_entity entity =
+  match Uuidm.of_string entity with
+  | Some uuid -> Uuidm.to_string uuid
+  | None -> fail (Bad_entity entity)
 
-let check_entity entity = if not (valid_entity entity) then fail (Bad_entity entity)
+let normalize_optional = function Some "" -> None | value -> value
 
 (* -- row decoding ---------------------------------------------------- *)
 
@@ -365,7 +372,11 @@ type stored = {
 
 let put pool ~entity ~prev ~schema ~author ?actor ?reason document =
   run (fun () ->
-      check_entity entity;
+      let entity = canonical_entity entity in
+      if String.equal author "" then
+        fail (Bad_attribution "author must not be empty");
+      let actor = normalize_optional actor in
+      let reason = normalize_optional reason in
       Db.with_tx pool (fun connection ->
           advisory_lock connection;
           let parsed_schema = schema_of_hash_conn connection schema in
@@ -455,7 +466,7 @@ let put pool ~entity ~prev ~schema ~author ?actor ?reason document =
 
 let get pool ~entity =
   run (fun () ->
-      check_entity entity;
+      let entity = canonical_entity entity in
       match
         Db.q
           ~params:[ V.of_string entity ]
@@ -487,7 +498,7 @@ let get pool ~entity =
 
 let history pool ~entity =
   run (fun () ->
-      check_entity entity;
+      let entity = canonical_entity entity in
       Db.q
         ~params:[ V.of_string entity ]
         pool
@@ -497,7 +508,7 @@ let history pool ~entity =
 
 let head pool ~entity =
   run (fun () ->
-      check_entity entity;
+      let entity = canonical_entity entity in
       match
         Db.q
           ~params:[ V.of_string entity ]

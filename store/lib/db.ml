@@ -87,18 +87,28 @@ let take_conn ({ cfg; size; mutex; cond; _ } as pool) =
               raise exn
         end
         else begin
-          Eio.Condition.await cond mutex;
-          Eio.Mutex.unlock mutex;
-          go ()
+          (* Eio re-locks the mutex before raising on cancellation, so
+             the unlock must also run on the exceptional path. Otherwise
+             one timed-out waiter permanently deadlocks the pool. *)
+          match Eio.Condition.await cond mutex with
+          | () ->
+              Eio.Mutex.unlock mutex;
+              go ()
+          | exception exn ->
+              Eio.Mutex.unlock mutex;
+              raise exn
         end
   in
   go ()
 
+(* The finally clause in with_pool runs under cancellation; protect the
+   lock/update so a cancelled caller cannot leak a connection. *)
 let release ({ mutex; cond; _ } as pool) connection =
-  Eio.Mutex.lock mutex;
-  pool.free <- connection :: pool.free;
-  Eio.Condition.broadcast cond;
-  Eio.Mutex.unlock mutex
+  Eio.Cancel.protect (fun () ->
+      Eio.Mutex.lock mutex;
+      pool.free <- connection :: pool.free;
+      Eio.Condition.broadcast cond;
+      Eio.Mutex.unlock mutex)
 
 let with_pool pool f =
   let connection = take_conn pool in
@@ -200,5 +210,3 @@ let ping pool = with_pool pool (fun connection -> Pg.ping connection)
 let at_sql =
   "to_char(clock_timestamp() AT TIME ZONE 'UTC', \
    'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
-
-let at_of_timestamp = at_sql
