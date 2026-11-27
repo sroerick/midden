@@ -502,8 +502,9 @@ let replay_into connection ~table ~(schema : Schema.schema) schemas =
 
 (* Blue/green swap: build the new version beside the live table, replay
    into it, then repoint the stable name in the same transaction. Readers
-   see the old table or the new one, never a mix. The replaced table is
-   kept as <name>__midden_previous and dropped by the next swap. *)
+   see the old table or the new one, never a mix. The build and replaced
+   tables use the reserved midden_internal_ names; the replaced table is
+   dropped by the next swap. *)
 let swap_default_view connection ~(schema : Schema.schema) ~hash schemas =
   let build = internal_name "build" schema in
   let previous = internal_name "previous" schema in

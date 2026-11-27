@@ -1042,6 +1042,7 @@ let run ~clock () =
   in
   ignore (expect_ok "register note v1" (Store.register_schema store note_v1));
   let note_columns_before = table_columns db "note" in
+  let previous_before_note = internal_tables db "previous" in
 
   (* Refused evolutions leave the registered version, the value count,
      and the live table exactly where they were. *)
@@ -1131,6 +1132,8 @@ let run ~clock () =
     (store_counts db = after_v3);
   check "an empty schema's bad lens changed the note table"
     (table_columns db "note" = note_columns_before);
+  check "an empty schema's bad lens created a previous table"
+    (internal_tables db "previous" = previous_before_note);
   let orphan =
     form
       [ atom "schema"; atom "orphan"; form [ atom "version"; atom "2" ];
