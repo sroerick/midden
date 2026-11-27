@@ -1,5 +1,6 @@
 (* Public interface for Midden_store.Store. The durable write path keeps
-   commits and values as truth; heads and schema_refs are derived indexes. *)
+   commits and values as truth; heads, schema_refs, default views, and
+   declarative projections are derived indexes. *)
 
 type t
 
@@ -16,6 +17,11 @@ type error =
   | Schema_conflict of { name : string; registered : string; requested : string }
   | Invalid_lens of Midden.Schema.error
   | Unsupported_default_view of string
+  | Bad_projection of string
+  | Unknown_projection of string
+  | Bad_subscription of string
+  | Unknown_cursor of string
+  | Stale_ack of { name : string; have : int; got : int }
   | Corrupt of string
   | Postgres of string
 
@@ -27,13 +33,23 @@ val connect : ?size:int -> Db.config -> t
 
 val connect_env : ?size:int -> unit -> t
 
+val pool : t -> Db.pool
+
 val ping : t -> unit
+
+(* Lock-free, kind-blind content-addressed blob surface over midden_values. *)
+val put_blob : t -> string -> (string, error) result
+val get_blob : t -> string -> (string option, error) result
+val blob_len : t -> string -> (int option, error) result
+val has_blob : t -> string -> (bool, error) result
 
 type registered = { name : string; version : int; hash : string }
 
 val register_schema : t -> Midden.Csexp.t -> (registered, error) result
 
 type receipt = { seq : int; tx : string; at : string; head : string }
+
+type delete_receipt = { seq : int; tx : string; at : string }
 
 type stored = {
   seq : int;
@@ -74,6 +90,19 @@ val put :
 val tx :
   t -> author:string -> ?actor:string -> write list -> (receipt list, error) result
 
+(* Append a tombstone commit (head = None, schema = None), removing the
+   entity from its default view and retracting it from declarative
+   projections while preserving full commit history. *)
+val delete :
+  t ->
+  entity:string ->
+  prev:string option ->
+  author:string ->
+  ?actor:string ->
+  ?reason:string ->
+  unit ->
+  (delete_receipt, error) result
+
 val get : t -> entity:string -> (stored option, error) result
 
 val get_as :
@@ -96,3 +125,80 @@ val heads : t -> (head list, error) result
 val rebuild_default_view : t -> schema:string -> (unit, error) result
 
 val rebuild_heads : t -> (unit, error) result
+
+(* Durable declarative projections (Midden.Declarative). *)
+type projection_info = {
+  name : string;
+  form_hash : string;
+  schema_name : string;
+  schema_version : int;
+  cursor_seq : int;
+}
+
+val define_projection : t -> Midden.Csexp.t -> (projection_info, error) result
+
+val rebuild_projection : t -> name:string -> (unit, error) result
+
+val list_projections : t -> (projection_info list, error) result
+
+(* Durable subscription cursors (Midden.Subscriptions). *)
+type subscription_event = {
+  commit : Midden.Log_commits.t;
+  schema_name : string option;
+  document : Midden.Csexp.t option;
+}
+
+val subscribe :
+  t ->
+  name:string ->
+  after:int ->
+  schemas:string list ->
+  (Midden.Subscriptions.cursor, error) result
+
+val poll :
+  t ->
+  name:string ->
+  ?limit:int ->
+  unit ->
+  (subscription_event list, error) result
+
+val ack :
+  t ->
+  name:string ->
+  seq:int ->
+  (Midden.Subscriptions.cursor, error) result
+
+val cursor_status :
+  t ->
+  name:string ->
+  (Midden.Subscriptions.cursor option, error) result
+
+(* Peer sync and namespace isolation ('local' | 'ns/<peer>'). *)
+type commit_window_row = {
+  commit : Midden.Log_commits.t;
+  prev_chain : string option;
+  schema_bytes : string option;
+  doc_bytes : string option;
+}
+
+val commits_window :
+  t ->
+  ?namespace:string ->
+  ?schemas:string list ->
+  after_seq:int ->
+  limit:int ->
+  unit ->
+  (commit_window_row list, error) result
+
+val apply_peer_window :
+  t ->
+  peer:string ->
+  ?blobs:(string * string) list ->
+  commit_window_row list ->
+  (int, error) result
+
+val head_in : t -> namespace:string -> entity:string -> (head option, error) result
+
+val heads_in : t -> namespace:string -> (head list, error) result
+
+val get_in : t -> namespace:string -> entity:string -> (stored option, error) result

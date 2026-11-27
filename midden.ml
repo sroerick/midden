@@ -17,3 +17,4 @@ module Subscriptions = Subscriptions
 module Read_your_writes = Read_your_writes
 module Health = Health
 module Rebuild = Rebuild
+module Entity_id = Entity_id

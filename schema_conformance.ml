@@ -333,14 +333,24 @@ let check_validate_document () =
           (Schema.string_of_error error)
     | Ok _ -> failf "%s was accepted" label
   in
+  let valid_without_optional =
+    record
+      [ ("lane", atom "lane-id"); ("owner-email", atom "a@b");
+        ("title", atom "Write tests") ]
+  in
+  (match Schema.validate_document card_schema valid_without_optional with
+  | Ok actual when actual = valid_without_optional -> ()
+  | Ok _ -> failf "validate_document changed a valid record with omitted optional field"
+  | Error error ->
+      failf "validate_document refused an omitted optional field: %s"
+        (Schema.string_of_error error));
   expect_bad "an out-of-order record"
     (record
        [ ("notes", atom "first pass"); ("lane", atom "lane-id");
          ("owner-email", atom "a@b"); ("title", atom "Write tests") ]);
-  expect_bad "a missing optional field"
+  expect_bad "a missing required field"
     (record
-       [ ("lane", atom "lane-id"); ("owner-email", atom "a@b");
-         ("title", atom "Write tests") ]);
+       [ ("lane", atom "lane-id"); ("owner-email", atom "a@b") ]);
   expect_bad "a list in a string field"
     (record
        [ ("lane", atom "lane-id"); ("notes", form [ atom "x" ]);

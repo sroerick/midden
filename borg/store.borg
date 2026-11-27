@@ -117,6 +117,17 @@
              forms, join views, subscriptions, tombstone writes,
              backup/restore, personal field encryption and excision are
              later leaves.
+
+         PHASE 2 EXTENSION (amendment 2026-11-27, gating Tuna scoped
+         cutover): Midden_store adds lock-free kind-blind blob CAS
+         (put_blob/get_blob/blob_len/has_blob), canonical :optional
+         field absence mapped to SQL NULL (with :list :ref and :any
+         deferred to a later leaf), Store.delete tombstones, durable
+         Midden.Declarative projections (indexes, where predicates,
+         retractable count/sum aggregates), durable Midden.Subscriptions
+         cursors + NOTIFY, peer namespace ('local' | 'ns/<peer>') with
+         verifiable commits_window / apply_peer_window, and a pure
+         file-backed Midden_local backend over <dir>/{values/,commits.csexp}.
      |)))
    (verify
     (test "MIDDEN_TEST_PG=1 dune runtest --root=. midden/store --force runs the durable store suite")))
