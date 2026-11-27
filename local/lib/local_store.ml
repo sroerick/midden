@@ -91,8 +91,9 @@ let schema_by_hash t hash =
           match Schema.of_csexp form with Ok s -> Some s | Error _ -> None))
 
 (* commits.csexp stores one "<decimal-len>:" followed by exact csexp bytes
-   followed by "\n" per commit. A torn final line is ignored and truncated on
-   the next append. *)
+   followed by "\n" per commit. A torn final fragment (no complete record)
+   is ignored and truncated on the next append; a corrupt committed record
+   (complete line that fails parsing or hash-chain checks) raises Failure. *)
 let read_commits_unlocked t =
   let path = t.root / "commits.csexp" in
   if not (Sys.file_exists path) then ([], 0)
@@ -102,22 +103,35 @@ let read_commits_unlocked t =
     let rec go pos prev_chain acc =
       if pos >= len then (List.rev acc, pos)
       else
+        let has_nl = String.index_from_opt data pos '\n' <> None in
         match String.index_from_opt data pos ':' with
-        | None -> (List.rev acc, pos)
+        | None ->
+            if has_nl then failwith "commits.csexp: corrupt committed line (missing length)"
+            else (List.rev acc, pos)
         | Some colon -> (
             match int_of_string_opt (String.sub data pos (colon - pos)) with
-            | None -> (List.rev acc, pos)
-            | Some n when n < 0 || colon + 1 + n >= len -> (List.rev acc, pos)
+            | None ->
+                if has_nl then failwith "commits.csexp: corrupt committed line (bad length)"
+                else (List.rev acc, pos)
+            | Some n when n < 0 ->
+                failwith "commits.csexp: negative record length"
+            | Some n when colon + 1 + n >= len ->
+                (* incomplete trailing record — crash mid-write *)
+                (List.rev acc, pos)
             | Some n ->
                 let payload = String.sub data (colon + 1) n in
                 let nl = colon + 1 + n in
-                if data.[nl] <> '\n' then (List.rev acc, pos)
+                if data.[nl] <> '\n' then
+                  failwith "commits.csexp: missing trailing newline after record"
                 else
                   match Csexp.decode payload with
-                  | Error _ -> (List.rev acc, pos)
+                  | Error _ -> failwith "commits.csexp: invalid csexp in committed record"
                   | Ok rec_csexp -> (
                       match Log_commits.of_record ~prev_chain rec_csexp with
-                      | Error _ -> (List.rev acc, pos)
+                      | Error e ->
+                          failwith
+                            ("commits.csexp: invalid commit chain: "
+                            ^ Log_commits.string_of_error e)
                       | Ok c ->
                           go (nl + 1) (Some c.Log_commits.chain)
                             ((c, prev_chain) :: acc)))
