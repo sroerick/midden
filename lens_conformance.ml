@@ -282,26 +282,59 @@ let check_step_refusals () =
   expect_lens_refused "drop a missing name" order_source
     (target [ form [ atom "drop"; atom "zzz" ] ] both)
     document "Step_failed";
-  expect_lens_refused "a non-canonical :int default" order_source
+  expect_parse_refused "a non-canonical :int default" "Malformed"
     (target
        [ form [ atom "add"; atom "p"; atom ":int"; atom "01" ] ]
-       (both @ [ field "p" ":int" [] ]))
-    document "Step_failed";
-  expect_lens_refused "a signed :int default" order_source
+       (both @ [ field "p" ":int" [] ]));
+  expect_parse_refused "a signed :int default" "Malformed"
     (target
        [ form [ atom "add"; atom "p"; atom ":int"; atom "+1" ] ]
-       (both @ [ field "p" ":int" [] ]))
-    document "Step_failed";
-  expect_lens_refused "a negative-zero :int default" order_source
+       (both @ [ field "p" ":int" [] ]));
+  expect_parse_refused "a negative-zero :int default" "Malformed"
     (target
        [ form [ atom "add"; atom "p"; atom ":int"; atom "-0" ] ]
-       (both @ [ field "p" ":int" [] ]))
-    document "Step_failed";
-  expect_lens_refused "a :bool default that is not true or false" order_source
+       (both @ [ field "p" ":int" [] ]));
+  expect_parse_refused "a :bool default that is not true or false" "Malformed"
     (target
        [ form [ atom "add"; atom "p"; atom ":bool"; atom "yes" ] ]
        (both @ [ field "p" ":bool" [] ]))
-    document "Step_failed"
+
+(* A document must match the source schema's field types and canonical key
+   order before a lens may transform it. *)
+let check_document_conformance () =
+  let fields =
+    [ field "a" ":int" []; field "b" ":bool" [];
+      field "c" ":list" [ atom ":string" ] ]
+  in
+  let source = schema_form "order" "1" fields in
+  let target = schema_form ~from:(from_form "1" []) "order" "2" fields in
+  let list_form = form [ atom "x"; atom "y" ] in
+  expect_lens_ok "a conforming document" source target
+    (form
+       [ form [ atom "a"; atom "1" ]; form [ atom "b"; atom "true" ];
+         form [ atom "c"; list_form ] ])
+    (form
+       [ form [ atom "a"; atom "1" ]; form [ atom "b"; atom "true" ];
+         form [ atom "c"; list_form ] ]);
+  expect_lens_refused "a non-integer :int value" source target
+    (form
+       [ form [ atom "a"; atom "not-an-int" ]; form [ atom "b"; atom "true" ];
+         form [ atom "c"; list_form ] ])
+    "Bad_document";
+  expect_lens_refused "a non-boolean :bool value" source target
+    (form
+       [ form [ atom "a"; atom "1" ]; form [ atom "b"; atom "yes" ];
+         form [ atom "c"; list_form ] ])
+    "Bad_document";
+  expect_lens_refused "a scalar in a :list field" source target
+    (form
+       [ form [ atom "a"; atom "1" ]; form [ atom "b"; atom "true" ];
+         form [ atom "c"; atom "not-a-list" ] ])
+    "Bad_document";
+  expect_lens_refused "out-of-order document keys" source target
+    (form [ form [ atom "b"; atom "true" ]; form [ atom "a"; atom "1" ];
+            form [ atom "c"; form [ atom "x" ] ] ])
+    "Bad_document"
 
 (* wrap, split and program are refused rather than guessed. *)
 let check_unsupported () =
@@ -325,6 +358,7 @@ let () =
   check_order ();
   check_source_lens ();
   check_step_refusals ();
+  check_document_conformance ();
   check_unsupported ();
   if !failures > 0 then begin
     Printf.printf "lens-conformance: %d failure(s)\n" !failures;
