@@ -308,8 +308,47 @@ let check_refusals () =
   expect_refused "a record-shaped top-level form" "Malformed"
     (form [ atom "card"; atom "1" ])
 
+(* The write path's document check: canonical key order, exact field set,
+   and values matching the declared types. *)
+let check_validate_document () =
+  let record entries =
+    form (List.map (fun (key, value) -> form [ atom key; value ]) entries)
+  in
+  let valid =
+    record
+      [ ("lane", atom "lane-id"); ("notes", atom "first pass");
+        ("owner-email", atom "a@b"); ("title", atom "Write tests") ]
+  in
+  (match Schema.validate_document card_schema valid with
+  | Ok actual when actual = valid -> ()
+  | Ok _ -> failf "validate_document changed a valid canonical record"
+  | Error error ->
+      failf "validate_document refused a valid record: %s"
+        (Schema.string_of_error error));
+  let expect_bad label document =
+    match Schema.validate_document card_schema document with
+    | Error (Schema.Bad_document _) -> ()
+    | Error error ->
+        failf "%s was refused with %s, expected Bad_document" label
+          (Schema.string_of_error error)
+    | Ok _ -> failf "%s was accepted" label
+  in
+  expect_bad "an out-of-order record"
+    (record
+       [ ("notes", atom "first pass"); ("lane", atom "lane-id");
+         ("owner-email", atom "a@b"); ("title", atom "Write tests") ]);
+  expect_bad "a missing optional field"
+    (record
+       [ ("lane", atom "lane-id"); ("owner-email", atom "a@b");
+         ("title", atom "Write tests") ]);
+  expect_bad "a list in a string field"
+    (record
+       [ ("lane", atom "lane-id"); ("notes", form [ atom "x" ]);
+         ("owner-email", atom "a@b"); ("title", atom "Write tests") ])
+
 let () =
   check_card_example ();
+  check_validate_document ();
   check_types ();
   check_sorted_and_modifier_order ();
   check_normalizes_hand_built ();

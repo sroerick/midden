@@ -40,6 +40,8 @@ val to_csexp : schema -> Csexp.t
 
 val string_of_error : error -> string
 
+val validate_document : schema -> Csexp.t -> (Csexp.t, error) result
+
 val lens_of_schema : schema -> (int * step list) option
 
 val apply_lens :

@@ -1,0 +1,109 @@
+(project midden-store
+ (doc "Midden book chapter: the durable store - the transactional write path over Postgres, and the explicit M1 boundary around it.")
+ (status planned)
+ (convention ocaml-dune)
+ (section store
+  (doc "The pure core decides. The store makes those decisions durable under one writer lock, then projects the result into ordinary Postgres tables.")
+  (status planned)
+  (subsection durable-write
+   (doc "One durable commit, one derived head, one derived default view")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (details
+    (doc (|
+         Midden_store is the Postgres layer over the pure Midden package.
+         It uses pure pgx over Eio.Net, as interface.library selects, and
+         does not depend on tuna.
+
+         TABLES. The book's values, commits, and heads relation names
+         carry a midden_ prefix because VALUES is a SQL keyword and the
+         tables live beside schema bookkeeping. The columns are the log
+         chapter's columns:
+           midden_values(hash, bytes, kind)
+           midden_commits(seq, entity, prev, head, schema, author,
+                          actor, reason, tx, at, chain)
+           midden_heads(entity, head, schema, seq)
+           midden_schema_refs(name, hash, version)
+
+         midden_values plus midden_commits are the write truth. heads is
+         the derived per-entity index. schema_refs is the derived
+         name-to-latest-schema index. Both can be rebuilt from truth;
+         rebuild_heads is implemented and gated here, and default views
+         are replayed from live heads through the same projection code.
+
+         WRITE PATH. register-schema parses the schema form, stores its
+         canonical bytes under its hash, records the name, and creates
+         the default view in one transaction. put validates the document
+         under the cited schema, takes one transaction-scoped advisory
+         lock, allocates seq in commit order, computes the global chain
+         hash from the previous chain and the canonical commit row,
+         inserts the value and commit, advances heads, and updates the
+         default view. A failure anywhere rolls the whole write back.
+
+         CONFLICT. put compares the caller's prev with the current head
+         under the lock. A mismatch returns Conflict with that head and
+         consumes no seq. Two concurrent writers therefore produce one
+         winner and one Conflict.
+
+         RESTART. Connections hold no process state. Every read comes
+         from Postgres, so a second process sees the committed log and
+         heads. register-schema and put are restart-safe.
+
+         AUTHOR IS NOT YET AUTHENTICATED. author is a caller argument in
+         this slice. The interface must bind it from the authenticated
+         session before this store is exposed to agents or the network.
+         Until then the store is a development and test surface.
+
+         M1 LIMITS, failing closed:
+           - one schema version per name; a replacement needs
+             rebuild-and-swap and returns Schema_conflict;
+           - default views support the scalar SQL mappings and scalar
+             lists; :any and :list :any map to jsonb, whose document
+             representation is not defined, so registration refuses
+             rather than inventing one;
+           - put writes one commit; the tx group operation is not exposed;
+           - an existing entity may not move to a different schema;
+           - projection execution, declarative forms, join views,
+             subscriptions, tombstone writes, backup/restore, personal
+             field encryption and excision are later leaves.
+     |)))
+   (verify
+    (test "MIDDEN_TEST_PG=1 dune runtest --root=. midden/store --force runs the durable store suite")))
+  (subsection store-conformance
+   (doc "Integration evidence for the durable slice")
+   (status planned)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.store#store/durable-write"))
+   (details
+    (doc (|
+         The integration suite requires Postgres and prints SKIP without
+         MIDDEN_TEST_PG=1. With the isolated cluster from
+         scripts/dev.sh start-pg it proves:
+
+           - register-schema is idempotent and creates a typed default
+             view with metadata columns and no :personal field;
+           - put assigns seq 1, get/history show attribution, and the
+             default view row carries the committed values;
+           - a stale prev returns Conflict carrying the current head and
+             adds no commit;
+           - an invalid document is refused before a commit;
+           - a failure while maintaining the default view rolls back the
+             value and commit;
+           - a second pool and a second OS process both read the commit;
+           - deleting heads and rebuilding from commits reproduces them;
+           - deleting a default view and replaying live heads reproduces
+             it;
+           - two concurrent writers produce exactly one winner and one
+             Conflict;
+           - the stored global chain recomputes from every commit row;
+           - jsonb default views and same-name schema replacement are
+             refused explicitly.
+     |)))
+   (verify
+    (test "MIDDEN_TEST_PG=1 dune runtest --root=. midden/store --force passes the restart and concurrency cases")))
+  )
+ )

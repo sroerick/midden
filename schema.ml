@@ -452,6 +452,14 @@ let canonical_record entries =
               (fun (key, value) -> Csexp.List [ Csexp.Atom key; value ])
               sorted))
 
+(* The write path's document check: a valid document is the canonical
+   record of the schema's fields. This is the one public validation
+   entry point, so callers do not need to reproduce the record rules. *)
+let validate_document (schema : schema) document =
+  match record_of_document schema document with
+  | Error _ as error -> error
+  | Ok entries -> canonical_record entries
+
 (* One step applied to the field list and the document together. A step
    that names a field the source does not have, or that would collide
    with a field that already exists, does not apply. *)

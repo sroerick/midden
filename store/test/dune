@@ -1,0 +1,4 @@
+(test
+ (name store_integration)
+ (modules store_integration)
+ (libraries midden midden_store eio_main eio.unix pgx))
