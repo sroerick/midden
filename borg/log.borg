@@ -47,6 +47,17 @@
          program. The store never mutates or deletes an existing value.
          This node does not read or write Postgres and does not add a
          test file.
+
+         TUNA CAS UNIFICATION (amendment 2026-11-27): Midden_store also
+         exposes a kind-blind lock-free blob surface (put_blob,
+         get_blob, blob_len, has_blob) over midden_values(hash PK,
+         bytes bytea) so raw byte artifacts and Base-243 packed Tuna
+         trees share the exact same sha256(exact_bytes) CAS without
+         first-write kind suppression or transactor lock contention.
+         Deterministic entity UUIDs (Midden.Entity_id.of_key) derive
+         stable UUIDs from (namespace, natural_key) for naturally-named
+         entities, and peer sync adds namespace ('local' | 'ns/<peer>')
+         plus per-row LAG(chain) commit windows (prev_chain).
     |))
    )
    (verify

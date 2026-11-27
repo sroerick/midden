@@ -1,4 +1,5 @@
 (library
  (name midden_store)
+ (public_name midden.store)
  (modules pgx_eio db store)
  (libraries midden unix eio eio.unix cstruct pgx digestif uuidm))

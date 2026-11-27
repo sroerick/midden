@@ -1,5 +1,6 @@
 (library
  (name midden)
+ (public_name midden)
  (modules midden csexp record schema values
           log_commits log_ordering log_refs borge_binding
           projection default_views declarative personal as_of
