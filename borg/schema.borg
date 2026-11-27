@@ -335,6 +335,7 @@
              | Add of string * atom_type * string
              | Drop of string
            val lens_of_schema : schema -> (int * step list) option
+            val lens_total : schema -> schema -> (unit, error) result
            val apply_lens :
              schema -> schema -> Midden.Csexp.t ->
              (Midden.Csexp.t, error) result
@@ -361,9 +362,16 @@
          that the result is a canonical record matching the target
          fields. A document that is not a record under the source
          schema, a step that does not apply, or a missing target field
-         is refused with a structured error, never coerced. This node
-         does not hash or register the lens, and does not add a test
-         file.
+         is refused with a structured error, never coerced.
+
+         lens_total is the document-free half of apply_lens: it checks
+         the from clause and the field transformation alone, so a
+         registration can refuse a non-total lens before any row exists.
+         It returns the same Lens_source and Step_failed constructors
+         apply_lens uses.
+
+         This node does not hash or register the lens, and does not add
+         a test file.
     |))
    )
    (verify
@@ -391,6 +399,10 @@
              canonical :int default and a :bool true/false default
            - drop removes the field
            - apply_lens walks the steps in written order
+            - lens_total accepts the same field transformations
+              apply_lens accepts and refuses a wrong source, a missing
+              from clause, a wrong name, a lost modifier, and a
+              non-applying step without a document
            - a source schema whose version is not the named previous
              version is refused
            - rename to an existing name, add a duplicate name, drop a

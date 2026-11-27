@@ -267,6 +267,52 @@ let check_source_lens () =
     (schema_form "order" "2" [ field "a" ":string" []; field "b" ":string" [] ])
     (record [ ("a", "kept"); ("b", "kept") ]) "Lens_source"
 
+(* lens_total is the document-free check registration uses before any
+   row exists: it must accept exactly the lenses apply_lens would accept
+   structurally, and refuse the rest with the same constructors. *)
+let expect_total label source_form target_form expected =
+  match parse_pair label source_form target_form with
+  | None -> ()
+  | Some (source, target) -> (
+      match Schema.lens_total source target with
+      | Ok () -> (
+          match expected with
+          | None -> ()
+          | Some tag -> failf "%s was accepted, expected %s" label tag)
+      | Error error -> (
+          match expected with
+          | Some tag ->
+              let actual = error_tag error in
+              if actual <> tag then
+                failf "%s was refused with %s, expected %s" label actual tag
+          | None ->
+              failf "%s was refused with %s" label (error_tag error)))
+
+let check_lens_total () =
+  expect_total "the card v1 to v2 lens is total" card_v1_form card_v2_form None;
+  expect_total "a source that is not the named previous version"
+    (schema_form "order" "2"
+       [ field "a" ":string" []; field "b" ":string" [] ])
+    (schema_form ~from:(from_form "1" [ form [ atom "drop"; atom "b" ] ])
+       "order" "3" [ field "a" ":string" [] ])
+    (Some "Lens_source");
+  expect_total "a target with no from clause" order_source
+    (schema_form "order" "2" [ field "a" ":string" []; field "b" ":string" [] ])
+    (Some "Lens_source");
+  expect_total "a lens for another name" order_source
+    (schema_form ~from:(from_form "1" [ form [ atom "drop"; atom "b" ] ])
+       "other" "2" [ field "a" ":string" [] ])
+    (Some "Lens_source");
+  expect_total "steps that lose a modifier" rename_source
+    (schema_form ~from:(from_form "1" [ rename_step ]) "account" "2"
+       [ field "email" ":string" []; field "title" ":string" [] ])
+    (Some "Lens_source");
+  expect_total "a drop of a missing field" order_source
+    (schema_form ~from:(from_form "1" [ form [ atom "drop"; atom "zzz" ] ])
+       "order" "2"
+       [ field "a" ":string" []; field "b" ":string" [] ])
+    (Some "Step_failed")
+
 let check_step_refusals () =
   let target steps fields =
     schema_form ~from:(from_form "1" steps) "order" "2" fields
@@ -362,6 +408,7 @@ let () =
   check_drop ();
   check_order ();
   check_source_lens ();
+  check_lens_total ();
   check_step_refusals ();
   check_document_conformance ();
   check_unsupported ();
