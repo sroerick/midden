@@ -2107,26 +2107,15 @@ let apply_peer_window pool ~peer ?(blobs = []) rows =
               if exists = [] then begin
                 (match (c.schema, r.schema_bytes) with
                 | Some s, Some b ->
+                    (* Store peer-replicated schema bytes as kind='blob' and do
+                       NOT register them into global midden_schema_versions, so
+                       an untrusted peer can never poison local load_schemas. *)
                     Db.q_conn_unit
                       ~params:
-                        [ V.of_string s; V.of_binary b; V.of_string "schema" ]
+                        [ V.of_string s; V.of_binary b; V.of_string "blob" ]
                       connection
                       "INSERT INTO midden_values (hash, bytes, kind) VALUES \
-                       ($1, $2, $3) ON CONFLICT (hash) DO NOTHING";
-                    (match Csexp.decode b with
-                    | Ok form -> (
-                        match Schema.of_csexp form with
-                        | Ok sc ->
-                            Db.q_conn_unit
-                              ~params:
-                                [ V.of_string sc.Schema.name;
-                                  V.of_int sc.Schema.version; V.of_string s ]
-                              connection
-                              "INSERT INTO midden_schema_versions \
-                               (name, version, hash) VALUES ($1, $2, $3) \
-                               ON CONFLICT (name, version) DO NOTHING"
-                        | Error _ -> ())
-                    | Error _ -> ())
+                       ($1, $2, $3) ON CONFLICT (hash) DO NOTHING"
                 | _ -> ());
                 (match (c.head, r.doc_bytes) with
                 | Some h, Some b ->

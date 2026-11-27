@@ -191,7 +191,12 @@ let append_commit_unlocked t ~entity ~prev ~head ~schema ~author ~actor ~reason 
       | [] -> None
       | last :: _ -> Some last.Log_commits.chain
     in
-    let schema = match schema with Some _ -> schema | None -> cur_schema in
+    let schema =
+      match (head, schema) with
+      | None, None -> None
+      | _, Some _ -> schema
+      | Some _, None -> cur_schema
+    in
     let tx = fresh_uuid () in
     let at = now_iso () in
     let chain =
