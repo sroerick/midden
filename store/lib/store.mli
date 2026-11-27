@@ -10,6 +10,7 @@ type error =
   | Invalid_document of Midden.Schema.error
   | Bad_entity of string
   | Bad_attribution of string
+  | Bad_schema_name of string
   | Duplicate_write of string
   | Schema_change of { entity : string; current : string; requested : string }
   | Schema_conflict of { name : string; registered : string; requested : string }

@@ -47,8 +47,9 @@ PostgreSQL 13 and later.
 - `Store.heads` and `Store.head` expose the derived head index.
 - `Store.rebuild_heads` deletes the head rows and recomputes them from
   commits.
-- `Store.rebuild_default_view` deletes and replays the default view for a
-  schema name, always at the currently registered version.
+- `Store.rebuild_default_view` deletes and replays the default view for the
+  schema named by the given hash, always at the currently registered
+  version.
 
 ## Deliberate M1 limits
 
@@ -59,14 +60,18 @@ PostgreSQL 13 and later.
   version must name the registered version in its `from` clause.
 - A new schema name cannot declare a `from` clause, because there is no
   previous version to evolve from.
+- A schema name must fit PostgreSQL's 63-byte identifier limit and may not
+  start with the reserved `midden_internal_` prefix.
 - Default views support text, integers, booleans, timestamps, bytea, refs,
   and scalar lists. `:any` / `:list :any` map to jsonb, whose document
   representation is not defined; registration refuses rather than inventing
   one.
 - An existing entity may move forward to a newer version of the same
   schema name, but not to another name and not backwards.
-- The replaced default-view table is kept as `<name>__midden_previous`
-  until the next swap. Join views over it are not recreated yet.
+- Build and replaced default-view tables live under the reserved prefix:
+  `midden_internal_build_<hash-of-name>` and
+  `midden_internal_previous_<hash-of-name>`. The replaced table is dropped
+  by the next swap. Join views over it are not recreated yet.
 - `:optional` fields must still be present in a document; the book does not
   yet define an absent-field or SQL-NULL document spelling.
 - `:int` is PostgreSQL `bigint`, so document values must fit `int64`.

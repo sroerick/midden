@@ -71,12 +71,22 @@
          every live entity of that name through the lens chain (walking
          stored versions forward), and repoints the stable name and
          schema_refs in one transaction. Readers see the old table or the
-         new one, never a mix. The replaced table is kept as
-         <name>__midden_previous and dropped by the next swap. No commit
-         is rewritten. An existing entity may move forward to a newer
-         version of the same schema name; a move to another name, or
-         backwards, is Schema_change. get_as lenses a stored document to
-         a requested version; backward lenses are not implemented.
+         new one, never a mix. The build and replaced tables live under
+         the reserved prefix midden_internal_, named
+         midden_internal_build_<hash-of-name> and
+         midden_internal_previous_<hash-of-name>; the replaced table is
+         dropped by the next swap. No commit is rewritten. An existing
+         entity may move forward to a newer version of the same schema
+         name; a move to another name, or backwards, is Schema_change.
+         get_as lenses a stored document to a requested version;
+         backward lenses are not implemented.
+
+         SCHEMA NAMES. A schema name becomes its default-view table name,
+         so it must fit PostgreSQL's 63-byte identifier limit and may not
+         start with the reserved midden_internal_ prefix. Registration
+         refuses either with Bad_schema_name. The derived build and
+         previous names are hash-based and therefore never truncate into
+         one another, and a user schema name cannot collide with them.
 
          RESTART. Connections hold no process state. Every read comes
          from Postgres, so a second process sees the committed log,
@@ -98,6 +108,8 @@
              Schema_conflict;
            - a new schema name cannot declare a from clause, because
              there is no previous version to evolve from;
+           - a schema name must fit 63 bytes and may not start with
+             midden_internal_;
            - an :optional field is still required in every document; the
              book does not yet define absence or a NULL document value;
            - :int is bigint, so document values must fit int64;
@@ -160,8 +172,13 @@
              registered latest, and backward or unknown version reads are
              refused;
            - an in-place version, a missing or wrong from clause, a
-             non-applying step, and a legal step on an empty schema all
-             leave the ref, value count, and live table unchanged.
+             non-applying step, and a non-applying step on an empty schema
+             all leave the ref, value count, and live table unchanged;
+           - a schema whose name ends in __midden_previous is not
+             overwritten by another schema's swap, because derived tables
+             use the reserved hash-based names;
+           - reserved and over-long schema names are refused with
+             Bad_schema_name before a value or table is created.
      |)))
    (verify
     (test "MIDDEN_TEST_PG=1 dune runtest --root=. midden/store --force passes the restart and concurrency cases")))

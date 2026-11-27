@@ -45,6 +45,8 @@ let entity_tx_e = "00000000-0000-4000-8000-000000000007"
 let entity_tx_f = "00000000-0000-4000-8000-000000000008"
 let entity_tx_g = "00000000-0000-4000-8000-000000000009"
 let entity_tx_h = "00000000-0000-4000-8000-00000000000a"
+let entity_collide = "00000000-0000-4000-8000-00000000000b"
+let entity_collide_other = "00000000-0000-4000-8000-00000000000c"
 let lane = "00000000-0000-4000-8000-0000000000aa"
 
 let card_schema =
@@ -178,15 +180,19 @@ let table_columns db table =
      ORDER BY ordinal_position"
   |> List.map (fun row -> text_of_row row 0)
 
-let table_exists db table =
-  match
-    Db.q
-      ~params:[ Pgx.Value.of_string table ]
-      db
-      "SELECT to_regclass($1)::text"
-  with
-  | [ row ] -> Pgx.Value.to_string (List.nth row 0) <> None
-  | _ -> false
+let internal_tables db kind =
+  Db.q
+    ~params:[ Pgx.Value.of_string ("midden_internal_" ^ kind ^ "_%") ]
+    db
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND \
+     tablename LIKE $1 ORDER BY tablename"
+  |> List.map (fun row -> text_of_row row 0)
+
+let drop_internal_tables db =
+  List.iter
+    (fun table ->
+      Db.q_unit db (Printf.sprintf "DROP TABLE IF EXISTS %s CASCADE" table))
+    (internal_tables db "build" @ internal_tables db "previous")
 
 let card_v2_rows db =
   Db.q db
@@ -254,11 +260,13 @@ let schema_ref_version db name =
   | _ -> failwith "schema_ref_version"
 
 let clean_database db =
+  drop_internal_tables db;
   Db.q_unit db
-    "DROP TABLE IF EXISTS card, kitchen, note, \
-     \"card__midden_build\", \"card__midden_previous\", \
-     \"kitchen__midden_build\", \"kitchen__midden_previous\", \
-     \"note__midden_build\", \"note__midden_previous\" CASCADE";
+    "DROP TABLE IF EXISTS card, kitchen, note, collide_src, \
+     collide_src__midden_previous, \"card__midden_build\", \
+     \"card__midden_previous\", \"kitchen__midden_build\", \
+     \"kitchen__midden_previous\", \"note__midden_build\", \
+     \"note__midden_previous\" CASCADE";
   Db.q_unit db "TRUNCATE midden_commits, midden_heads, midden_schema_refs, \
                 midden_values CASCADE"
 
@@ -589,6 +597,11 @@ let run ~clock () =
       check "the tx commit lost the actor" (commit.actor = Some "tx-agent");
       check "the tx commit lost the reason" (commit.reason = Some "tx.a")
   | commits -> failf "tx a has %d commits" (List.length commits));
+  (match
+     expect_ok "history of tx b" (Store.history store ~entity:entity_tx_b)
+   with
+  | [ commit ] -> check "tx b lost its reason" (commit.reason = Some "tx.b")
+  | commits -> failf "tx b has %d commits" (List.length commits));
   (match expect_ok "read tx b" (Store.get store ~entity:entity_tx_b) with
   | Some stored ->
       check "tx b did not land" (stored.document = document ~title:"tx b" ())
@@ -734,6 +747,12 @@ let run ~clock () =
   | Ok [] -> ()
   | Ok _ -> failf "an empty tx returned receipts"
   | Error error -> failf "an empty tx failed with %s" (Store.string_of_error error));
+  (match Store.tx store ~author:"" [] with
+  | Ok [] -> ()
+  | Ok _ -> failf "an empty tx with an empty author returned receipts"
+  | Error error ->
+      failf "an empty tx with an empty author failed with %s"
+        (Store.string_of_error error));
   check "an empty tx changed the stored counts"
     (store_counts db = before_tx_refusals);
 
@@ -815,9 +834,14 @@ let run ~clock () =
   check "the v2 default view has the wrong columns"
     (table_columns db "card"
     = [ "done"; "lane"; "name"; "priority"; "entity"; "seq"; "author"; "at" ]);
-  check "the v1 table was not kept as the previous table"
-    (table_exists db "card__midden_previous"
-    && List.mem "title" (table_columns db "card__midden_previous"));
+  (match internal_tables db "previous" with
+  | [ table ] ->
+      check "the v1 table was not kept as the previous table"
+        (List.mem "title" (table_columns db table))
+  | tables ->
+      failf "expected one internal previous table, found %d"
+        (List.length tables));
+  check "a build table leaked after v2" (internal_tables db "build" = []);
   check "the v2 view kept a personal field"
     (not (List.mem "owner-email" (table_columns db "card")));
   (match card_v2_row db entity with
@@ -943,10 +967,15 @@ let run ~clock () =
     (table_columns db "card"
     = [ "done"; "label"; "lane"; "priority"; "score"; "entity"; "seq"; "author";
         "at" ]);
-  check "the v2 table was not kept as the previous table"
-    (table_exists db "card__midden_previous"
-    && List.mem "name" (table_columns db "card__midden_previous")
-    && not (List.mem "title" (table_columns db "card__midden_previous")));
+  (match internal_tables db "previous" with
+  | [ table ] ->
+      check "the v2 table was not kept as the previous table"
+        (List.mem "name" (table_columns db table)
+        && not (List.mem "title" (table_columns db table)))
+  | tables ->
+      failf "expected one internal previous table, found %d"
+        (List.length tables));
+  check "a build table leaked after v3" (internal_tables db "build" = []);
   (match card_v3_row db entity with
   | Some (label, done_, priority, score, author) ->
       check "the v3 view did not walk v2 -> v3" (label = Some "v2 card");
@@ -974,6 +1003,35 @@ let run ~clock () =
   | None -> failf "the v3 read disappeared");
   check_global_log "after the v3 swap" db;
 
+  (* A v1 write while the view is v3 walks the whole chain at write time,
+     and the v3 view itself can be rebuilt. *)
+  let upper_head_v3 =
+    match
+      expect_ok "read the upper head under v3" (Store.head store ~entity:entity_upper)
+    with
+    | Some head -> head.head
+    | None -> failf "the upper card has no head under v3"; None
+  in
+  ignore
+    (expect_ok "update the upper card under v1 with a v3 view"
+       (Store.put store ~entity:entity_upper ~prev:upper_head_v3
+          ~schema:schema.hash ~author:"erin"
+          (document ~title:"upper v1 under v3" ())));
+  (match card_v3_row db entity_upper with
+  | Some (label, _, _, score, author) ->
+      check "the v3 view did not lens the v1 write"
+        (label = Some "upper v1 under v3");
+      check "the v3 view lost the v1 write's author" (author = Some "erin");
+      check "the v3 view did not add score to the v1 write" (score = 0)
+  | None -> failf "the v1 write removed the upper card under v3");
+  let v3_rows_rebuild = card_v3_rows db in
+  Db.q_unit db "DELETE FROM card";
+  expect_ok "rebuild the v3 view"
+    (Store.rebuild_default_view store ~schema:card_v3.hash);
+  check "rebuilding the v3 view did not reproduce it"
+    (card_v3_rows db = v3_rows_rebuild);
+  check_global_log "after the v3 rebuild" db;
+
   (* A second name with no rows proves the registration check is
      document-free: the bad lens below must be refused without a replay
      to catch it. *)
@@ -983,6 +1041,7 @@ let run ~clock () =
         form [ atom "fields"; form [ atom "title"; atom ":string" ] ] ]
   in
   ignore (expect_ok "register note v1" (Store.register_schema store note_v1));
+  let note_columns_before = table_columns db "note" in
 
   (* Refused evolutions leave the registered version, the value count,
      and the live table exactly where they were. *)
@@ -1070,6 +1129,8 @@ let run ~clock () =
     (schema_ref_version db "note" = Some 1);
   check "an empty schema's bad lens changed the stored counts"
     (store_counts db = after_v3);
+  check "an empty schema's bad lens changed the note table"
+    (table_columns db "note" = note_columns_before);
   let orphan =
     form
       [ atom "schema"; atom "orphan"; form [ atom "version"; atom "2" ];
@@ -1085,6 +1146,95 @@ let run ~clock () =
   check "an orphan from clause left a schema ref"
     (schema_ref_version db "orphan" = None);
   check "card still reports v3" (schema_ref_version db "card" = Some 3);
+
+  (* Derived tables live under a reserved, hash-derived name, so a schema
+     whose name happens to end in the old suffix is not overwritten. *)
+  let collide_v1 =
+    form
+      [ atom "schema"; atom "collide_src"; form [ atom "version"; atom "1" ];
+        form [ atom "fields"; form [ atom "title"; atom ":string" ] ] ]
+  in
+  let collide_other_v1 =
+    form
+      [ atom "schema"; atom "collide_src__midden_previous";
+        form [ atom "version"; atom "1" ];
+        form [ atom "fields"; form [ atom "body"; atom ":string" ] ] ]
+  in
+  let collide =
+    expect_ok "register the collision source"
+      (Store.register_schema store collide_v1)
+  in
+  let collide_other =
+    expect_ok "register the collision neighbour"
+      (Store.register_schema store collide_other_v1)
+  in
+  ignore
+    (expect_ok "write the collision source"
+       (Store.put store ~entity:entity_collide ~prev:None ~schema:collide.hash
+          ~author:"collide"
+          (form [ form [ atom "title"; atom "source" ] ])));
+  ignore
+    (expect_ok "write the collision neighbour"
+       (Store.put store ~entity:entity_collide_other ~prev:None
+          ~schema:collide_other.hash ~author:"collide"
+          (form [ form [ atom "body"; atom "neighbour" ] ])));
+  let collide_v2 =
+    form
+      [ atom "schema"; atom "collide_src"; form [ atom "version"; atom "2" ];
+        form
+          [ atom "from"; atom "1";
+            form [ atom "rename"; atom "title"; atom "name" ] ];
+        form [ atom "fields"; form [ atom "name"; atom ":string" ] ] ]
+  in
+  ignore
+    (expect_ok "register the collision source v2"
+       (Store.register_schema store collide_v2));
+  check "the collision swap overwrote the neighbour table"
+    (table_columns db "collide_src__midden_previous"
+    = [ "body"; "entity"; "seq"; "author"; "at" ]);
+  (match Db.q db "SELECT body FROM collide_src__midden_previous" with
+  | [ row ] ->
+      check "the collision swap lost the neighbour row"
+        (text_of_row row 0 = "neighbour")
+  | rows -> failf "the neighbour table has %d rows" (List.length rows));
+  check "the collision swap moved the neighbour ref"
+    (schema_ref_version db "collide_src__midden_previous" = Some 1);
+  check "the collision swap did not produce the source v2 table"
+    (table_columns db "collide_src"
+    = [ "name"; "entity"; "seq"; "author"; "at" ]);
+  check "a build table leaked after the collision swap"
+    (internal_tables db "build" = []);
+  check_global_log "after the collision swap" db;
+
+  (* Reserved and over-long identifiers are refused before a value or a
+     table is created. *)
+  let reserved_name =
+    form
+      [ atom "schema"; atom "midden_internal_evil";
+        form [ atom "version"; atom "1" ];
+        form [ atom "fields"; form [ atom "title"; atom ":string" ] ] ]
+  in
+  (match Store.register_schema store reserved_name with
+  | Error (Store.Bad_schema_name _) -> ()
+  | Error error ->
+      failf "a reserved schema name failed with %s"
+        (Store.string_of_error error)
+  | Ok _ -> failf "a reserved schema name was accepted");
+  let long_name = String.make 64 'x' in
+  let too_long =
+    form
+      [ atom "schema"; atom long_name; form [ atom "version"; atom "1" ];
+        form [ atom "fields"; form [ atom "title"; atom ":string" ] ] ]
+  in
+  (match Store.register_schema store too_long with
+  | Error (Store.Bad_schema_name _) -> ()
+  | Error error ->
+      failf "an over-long schema name failed with %s"
+        (Store.string_of_error error)
+  | Ok _ -> failf "an over-long schema name was accepted");
+  check "a refused schema name left a ref"
+    (schema_ref_version db "midden_internal_evil" = None
+    && schema_ref_version db long_name = None);
 
   (* A real second process proves persistence across process death, not
      merely across a second pool in this process. Pass the exact expected

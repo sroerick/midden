@@ -32,6 +32,7 @@ type error =
   | Invalid_document of Schema.error
   | Bad_entity of string
   | Bad_attribution of string
+  | Bad_schema_name of string
   | Duplicate_write of string
   | Schema_change of { entity : string; current : string; requested : string }
   | Schema_conflict of { name : string; registered : string; requested : string }
@@ -50,6 +51,7 @@ let string_of_error = function
   | Invalid_document error -> Schema.string_of_error error
   | Bad_entity entity -> Printf.sprintf "%S is not a valid entity UUID" entity
   | Bad_attribution detail -> Printf.sprintf "bad attribution: %s" detail
+  | Bad_schema_name detail -> Printf.sprintf "bad schema name: %s" detail
   | Duplicate_write entity ->
       Printf.sprintf "entity %s appears more than once in one transaction" entity
   | Schema_change { entity; current; requested } ->
@@ -106,6 +108,29 @@ let canonical_entity entity =
   | None -> fail (Bad_entity entity)
 
 let normalize_optional = function Some "" -> None | value -> value
+
+(* PostgreSQL identifiers are at most 63 bytes. The internal build and
+   previous tables live under a reserved prefix derived from the schema
+   name, so a user schema name can neither collide with them nor make two
+   derived names truncate into one another. *)
+let internal_prefix = "midden_internal_"
+
+let check_schema_name (schema : Schema.schema) =
+  if String.starts_with ~prefix:internal_prefix schema.Schema.name then
+    fail
+      (Bad_schema_name
+         (Printf.sprintf "schema name %S uses the reserved %s prefix"
+            schema.Schema.name internal_prefix))
+  else if String.length schema.Schema.name > 63 then
+    fail
+      (Bad_schema_name
+         (Printf.sprintf
+            "schema name %S is longer than PostgreSQL's 63-byte identifier \
+             limit"
+            schema.Schema.name))
+
+let internal_name kind (schema : Schema.schema) =
+  internal_prefix ^ kind ^ "_" ^ String.sub (sha256 schema.name) 0 32
 
 (* -- row decoding ---------------------------------------------------- *)
 
@@ -480,8 +505,8 @@ let replay_into connection ~table ~(schema : Schema.schema) schemas =
    see the old table or the new one, never a mix. The replaced table is
    kept as <name>__midden_previous and dropped by the next swap. *)
 let swap_default_view connection ~(schema : Schema.schema) ~hash schemas =
-  let build = schema.name ^ "__midden_build" in
-  let previous = schema.name ^ "__midden_previous" in
+  let build = internal_name "build" schema in
+  let previous = internal_name "previous" schema in
   Db.q_conn_unit connection
     (Printf.sprintf "DROP TABLE IF EXISTS %s" (quote_identifier previous));
   create_default_table connection ~table:build ~schema ~hash;
@@ -504,6 +529,7 @@ let register_schema pool form =
         | Ok schema -> schema
         | Error error -> fail (Invalid_document error)
       in
+      check_schema_name schema;
       let hash = Borge_binding.schema_hash schema in
       let canonical = Csexp.encode (Schema.to_csexp schema) in
       Db.with_tx pool (fun connection ->
@@ -667,11 +693,12 @@ let metadata connection =
    shares one tx UUID and one timestamp, and its commits take consecutive
    seq values under the one advisory lock. *)
 let apply_writes pool ~author ~actor writes =
-  if String.equal author "" then fail (Bad_attribution "author must not be empty");
-  let actor = normalize_optional actor in
   match writes with
   | [] -> []
   | _ ->
+      if String.equal author "" then
+        fail (Bad_attribution "author must not be empty");
+      let actor = normalize_optional actor in
       Db.with_tx pool (fun connection ->
           advisory_lock connection;
           let seen = Hashtbl.create 8 in
