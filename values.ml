@@ -36,10 +36,14 @@ let hash bytes =
   Digestif.SHA256.(to_hex (digest_string (Bytes.to_string bytes)))
 
 let add store kind bytes =
+  let bytes = Bytes.copy bytes in
   let address = hash bytes in
   if Table.mem address store then (address, store)
   else (address, Table.add address (kind, bytes) store)
 
-let get store address = Table.find_opt address store
+let get store address =
+  match Table.find_opt address store with
+  | None -> None
+  | Some (kind, bytes) -> Some (kind, Bytes.copy bytes)
 
 let mem store address = Table.mem address store

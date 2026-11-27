@@ -130,11 +130,30 @@ let check_refused (input, why) =
         (show_bytes input) (show_bytes (Csexp.encode value))
   | Error _ -> ()
 
+(* Nesting is limited by the heap, not the OCaml call stack: an untrusted
+   input or a hand-built value must not turn totality into Stack_overflow. *)
+let check_deep_nesting () =
+  let depth = 100_000 in
+  let value = ref (Csexp.Atom "x") in
+  for _ = 1 to depth do
+    value := Csexp.List [ !value ]
+  done;
+  let encoded = Csexp.encode !value in
+  match Csexp.decode encoded with
+  | Error error ->
+      failf "a deeply nested canonical value was refused: %s"
+        (Csexp.string_of_error error)
+  | Ok decoded ->
+      let again = Csexp.encode decoded in
+      if again <> encoded then
+        failf "a deeply nested value did not survive decode/encode"
+
 let () =
   List.iter check_vector vectors;
   List.iter check_determinism vectors;
   check_order ();
   List.iter check_refused non_canonical;
+  check_deep_nesting ();
   if !failures > 0 then begin
     Printf.printf "csexp-conformance: %d failure(s)\n" !failures;
     exit 1

@@ -122,14 +122,11 @@ let rec predicate_of_csexp = function
       match predicate_of_csexp inner with
       | Error _ as error -> error
       | Ok inner -> Ok (Not inner))
-  | Csexp.List (Csexp.Atom ("and" | "or" as connective) :: rest) ->
-      if rest = [] then
-        Error (Malformed (Printf.sprintf "(%s ...) needs at least one predicate" connective))
-      else (
-        match predicates_of_csexp rest with
-        | Error _ as error -> error
-        | Ok predicates ->
-            Ok (if String.equal connective "and" then And predicates else Or predicates))
+  | Csexp.List (Csexp.Atom ("and" | "or" as connective) :: rest) -> (
+      match predicates_of_csexp rest with
+      | Error _ as error -> error
+      | Ok predicates ->
+          Ok (if String.equal connective "and" then And predicates else Or predicates))
   | Csexp.List (Csexp.Atom operator :: _) ->
       Error (Malformed (Printf.sprintf "unknown predicate operator %S" operator))
   | _ -> Error (Malformed "a predicate is a list")

@@ -24,13 +24,11 @@ let string_of_error = function
    field exists at that version is the schema reader's check, not this
    one. *)
 let is_personal (schema : Schema.schema) name =
-  match
-    List.find_opt
-      (fun (field : Schema.field) -> String.equal field.Schema.name name)
-      schema.Schema.fields
-  with
-  | Some field -> List.mem Schema.Personal field.Schema.modifiers
-  | None -> false
+  List.exists
+    (fun (field : Schema.field) ->
+      String.equal field.Schema.name name
+      && List.mem Schema.Personal field.Schema.modifiers)
+    schema.Schema.fields
 
 (* [projectable schema name] is the definition-time refusal, called on
    every field name a projection actually reads. Index names output

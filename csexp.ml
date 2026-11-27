@@ -50,19 +50,30 @@ let string_of_error = function
 
 let encode t =
   (* A list is emitted in the order it was built; atoms are written as
-     their decimal byte length, ':' and their bytes. *)
+     their decimal byte length, ':' and their bytes. The work list makes
+     nesting depth use heap rather than the OCaml call stack, so encode
+     stays total for a deeply nested hand-built value. *)
   let buffer = Buffer.create 64 in
   let rec emit = function
-    | Atom bytes ->
+    | [] -> ()
+    | `Atom bytes :: rest ->
         Buffer.add_string buffer (string_of_int (String.length bytes));
         Buffer.add_char buffer ':';
-        Buffer.add_string buffer bytes
-    | List elements ->
+        Buffer.add_string buffer bytes;
+        emit rest
+    | `List elements :: rest ->
         Buffer.add_char buffer '(';
-        List.iter emit elements;
-        Buffer.add_char buffer ')'
+        emit
+          (List.rev_append
+             (List.rev_map (fun value -> `Value value) elements)
+             (`Close :: rest))
+    | `Value (Atom bytes) :: rest -> emit (`Atom bytes :: rest)
+    | `Value (List elements) :: rest -> emit (`List elements :: rest)
+    | `Close :: rest ->
+        Buffer.add_char buffer ')';
+        emit rest
   in
-  emit t;
+  emit [ `Value t ];
   Buffer.contents buffer
 
 exception Parse_error of error
@@ -92,28 +103,43 @@ let decode str =
     if str.[stop] <> ':' then fail (Invalid_length_prefix i);
     (value, stop + 1)
   in
-  let rec parse i =
-    if i >= len then fail (Unclosed_list i);
-    match str.[i] with
-    | '(' ->
-        let rec elements j acc =
-          if j >= len then fail (Unclosed_list i);
-          if str.[j] = ')' then (List (List.rev acc), j + 1)
-          else
-            let value, next = parse j in
-            elements next (value :: acc)
-        in
-        elements (i + 1) []
-    | ')' -> fail (Unexpected_close_paren i)
-    | _ ->
-        let declared, start = read_length i in
-        if declared > len - start then
-          fail (Truncated_atom { offset = i; declared; available = len - start });
-        (Atom (String.sub str start declared), start + declared)
+  (* Frames are the open lists, innermost first, each with its opening
+     offset and its elements in reverse. This is an explicit stack: the
+     parser does not consume the OCaml call stack for nesting depth. *)
+  let rec parse i frames =
+    if i >= len then
+      match frames with
+      | (start, _) :: _ -> fail (Unclosed_list start)
+      | [] -> fail (Unclosed_list i)
+    else
+      match str.[i] with
+      | '(' -> parse (i + 1) ((i, []) :: frames)
+      | ')' -> (
+          match frames with
+          | [] -> fail (Unexpected_close_paren i)
+          | (_, elements) :: parent ->
+              let value = List (List.rev elements) in
+              let next = i + 1 in
+              (match parent with
+              | [] ->
+                  if next < len then Error (Trailing_bytes next) else Ok value
+              | (start, values) :: rest ->
+                  parse next ((start, value :: values) :: rest)))
+      | _ ->
+          let declared, start = read_length i in
+          if declared > len - start then
+            fail
+              (Truncated_atom
+                 { offset = i; declared; available = len - start });
+          let value = Atom (String.sub str start declared) in
+          let next = start + declared in
+          (match frames with
+          | [] ->
+              if next < len then Error (Trailing_bytes next) else Ok value
+          | (opened, values) :: rest ->
+              parse next ((opened, value :: values) :: rest))
   in
   if len = 0 then Error Empty_input
-  else
-    match parse 0 with
-    | value, next ->
-        if next < len then Error (Trailing_bytes next) else Ok value
+  else match parse 0 [] with
+    | result -> result
     | exception Parse_error error -> Error error

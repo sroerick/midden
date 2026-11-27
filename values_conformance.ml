@@ -104,6 +104,27 @@ let check_duplicate_leaves_store_unchanged () =
   let _, store = Values.add store Values.Schema (bytes "same") in
   if store <> before then failf "duplicate add changed the store"
 
+(* A caller that mutates either the input buffer or a buffer returned by
+   get must not change the stored value under an existing address. *)
+let check_immutable_bytes () =
+  let original = bytes "fixed" in
+  let address, store = Values.add Values.empty Values.Doc original in
+  Bytes.set original 0 'X';
+  (match Values.get store address with
+  | None -> failf "the stored value disappeared after mutating the input"
+  | Some (_, stored) ->
+      if string stored <> "fixed" then
+        failf "mutating the input changed the stored bytes to %S" (string stored));
+  (match Values.get store address with
+  | None -> failf "the stored value disappeared on a second get"
+  | Some (_, returned) -> Bytes.set returned 0 'Y');
+  match Values.get store address with
+  | None -> failf "the stored value disappeared after mutating a returned buffer"
+  | Some (_, stored) ->
+      if string stored <> "fixed" then
+        failf "mutating a returned buffer changed the stored bytes to %S"
+          (string stored)
+
 (* kind_of_string accepts exactly doc, schema, lens and program; the
    spelling round-trips through string_of_kind. *)
 let check_kinds () =
@@ -131,6 +152,7 @@ let () =
   check_get_and_mem ();
   check_first_kind_wins ();
   check_duplicate_leaves_store_unchanged ();
+  check_immutable_bytes ();
   check_kinds ();
   if !failures > 0 then begin
     Printf.printf "values-conformance: %d failure(s)\n" !failures;

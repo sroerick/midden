@@ -194,6 +194,24 @@ let first_duplicate fields =
   in
   go fields
 
+(* Canonical decimal for an int: an optional '-' for a negative value, no
+   leading zero, and no lone '-'. *)
+let canonical_int atom =
+  let len = String.length atom in
+  let is_digit c = c >= '0' && c <= '9' in
+  if len = 0 then false
+  else
+    let start = if atom.[0] = '-' then 1 else 0 in
+    if start >= len then false
+    else
+      let rec all_digits i =
+        i >= len || (is_digit atom.[i] && all_digits (i + 1))
+      in
+      if not (all_digits start) then false
+      else if len - start > 1 && atom.[start] = '0' then false
+      else if start = 1 && len - start = 1 && atom.[start] = '0' then false
+      else true
+
 let parse_step = function
   | Csexp.List [ Csexp.Atom "rename"; Csexp.Atom old_name; Csexp.Atom new_name ] ->
       if String.equal old_name "" || String.equal new_name "" then
@@ -208,8 +226,20 @@ let parse_step = function
         match atom_type_of_spelling type_spelling with
         | None -> Error (Bad_type type_spelling)
         | Some String -> Ok (Add (name, String, default))
-        | Some Int -> Ok (Add (name, Int, default))
-        | Some Bool -> Ok (Add (name, Bool, default))
+        | Some Int ->
+            if canonical_int default then Ok (Add (name, Int, default))
+            else
+              Error
+                (Malformed
+                   (Printf.sprintf
+                      "add %S: %S is not canonical decimal" name default))
+        | Some Bool ->
+            if String.equal default "true" || String.equal default "false" then
+              Ok (Add (name, Bool, default))
+            else
+              Error
+                (Malformed
+                   (Printf.sprintf "add %S: %S is not true or false" name default))
         | Some (Time | Bytes | Any) ->
             Error
               (Unsupported_step
@@ -339,45 +369,69 @@ let to_csexp (schema : schema) =
 
 let lens_of_schema (schema : schema) = schema.lens
 
-(* Canonical decimal for an [int] default: an optional '-' for a
-   negative value, no leading zero, no lone '-'. *)
-let canonical_int atom =
-  let len = String.length atom in
-  let is_digit c = c >= '0' && c <= '9' in
-  if len = 0 then false
-  else
-    let start = if atom.[0] = '-' then 1 else 0 in
-    if start >= len then false
-    else
-      let rec all_digits i =
-        i >= len || (is_digit atom.[i] && all_digits (i + 1))
-      in
-      if not (all_digits start) then false
-      else if len - start > 1 && atom.[start] = '0' then false
-      else if start = 1 && len - start = 1 && atom.[start] = '0' then false
-      else true
+(* A document value must match its declared field type. Atom fields are
+   canonical atoms; a list is a list whose elements match its declared
+   atom type. :any accepts any value. *)
+let value_matches_atom atom_type value =
+  match (atom_type, value) with
+  | (String | Time | Bytes), Csexp.Atom _ -> true
+  | Int, Csexp.Atom atom -> canonical_int atom
+  | Bool, Csexp.Atom ("true" | "false") -> true
+  | Any, _ -> true
+  | _ -> false
+
+let value_matches_type typ value =
+  match (typ, value) with
+  | Atom atom_type, value -> value_matches_atom atom_type value
+  | Ref _, Csexp.Atom target -> not (String.equal target "")
+  | List atom_type, Csexp.List values ->
+      List.for_all (fun value -> value_matches_atom atom_type value) values
+  | List _, _ | Ref _, _ -> false
 
 (* A document read under a schema is a canonical record: a list of
    (key value) pairs whose keys are exactly the schema's field names,
-   each once. Anything else is refused, never coerced. *)
+   each once, in canonical byte order, and whose values match the
+   declared field types. [in_order] is false only for the intermediate
+   record built by lens steps, which is canonicalized after every value
+   has been checked. Anything else is refused, never coerced. *)
+let validate_entries ~in_order (schema : schema) entries =
+  let keys = List.map fst entries in
+  let expected =
+    List.sort String.compare
+      (List.map (fun (field : field) -> field.name) schema.fields)
+  in
+  let sorted_keys = List.sort String.compare keys in
+  if sorted_keys <> expected then
+    Error (Bad_document "document fields do not match the source schema")
+  else if in_order && keys <> expected then
+    Error (Bad_document "document keys are not in canonical byte order")
+  else
+    let rec check = function
+      | [] -> Ok entries
+      | (field : field) :: rest -> (
+          match List.assoc_opt field.name entries with
+          | None -> Error (Bad_document (Printf.sprintf "field %S is missing" field.name))
+          | Some value ->
+              if value_matches_type field.typ value then check rest
+              else
+                Error
+                  (Bad_document
+                     (Printf.sprintf "field %S does not match its declared type"
+                        field.name)))
+    in
+    check schema.fields
+
 let record_of_document (schema : schema) = function
-  | Csexp.List entries ->
+  | Csexp.List raw_entries ->
       let rec pairs acc = function
         | [] -> Ok (List.rev acc)
-        | Csexp.List [ Csexp.Atom key; value ] :: rest -> pairs ((key, value) :: acc) rest
+        | Csexp.List [ Csexp.Atom key; value ] :: rest ->
+            pairs ((key, value) :: acc) rest
         | _ -> Error (Bad_document "a record is a list of (key value) pairs")
       in
-      (match pairs [] entries with
+      (match pairs [] raw_entries with
       | Error _ as error -> error
-      | Ok entries ->
-          let keys = List.sort String.compare (List.map fst entries) in
-          let expected =
-            List.sort String.compare
-              (List.map (fun (field : field) -> field.name) schema.fields)
-          in
-          if keys <> expected then
-            Error (Bad_document "document fields do not match the source schema")
-          else Ok entries)
+      | Ok entries -> validate_entries ~in_order:true schema entries)
   | _ -> Error (Bad_document "a record is a list of (key value) pairs")
 
 let canonical_record entries =
@@ -502,4 +556,7 @@ let apply_lens (source : schema) (target : schema) document =
                     (Lens_source
                        (Printf.sprintf "the steps do not produce the fields of %S"
                           target.name))
-                else canonical_record entries))
+                else (
+                  match validate_entries ~in_order:false target entries with
+                  | Error _ as error -> error
+                  | Ok entries -> canonical_record entries)))
