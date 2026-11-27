@@ -194,8 +194,9 @@ let first_duplicate fields =
   in
   go fields
 
-(* Canonical decimal for an int: an optional '-' for a negative value, no
-   leading zero, and no lone '-'. *)
+(* Canonical decimal for an int64-backed :int column: an optional '-' for
+   a negative value, no leading zero, no lone '-', and a value that fits
+   PostgreSQL bigint (the default-view mapping). *)
 let canonical_int atom =
   let len = String.length atom in
   let is_digit c = c >= '0' && c <= '9' in
@@ -210,7 +211,7 @@ let canonical_int atom =
       if not (all_digits start) then false
       else if len - start > 1 && atom.[start] = '0' then false
       else if start = 1 && len - start = 1 && atom.[start] = '0' then false
-      else true
+      else Int64.of_string_opt atom <> None
 
 let parse_step = function
   | Csexp.List [ Csexp.Atom "rename"; Csexp.Atom old_name; Csexp.Atom new_name ] ->
@@ -451,6 +452,14 @@ let canonical_record entries =
            (List.map
               (fun (key, value) -> Csexp.List [ Csexp.Atom key; value ])
               sorted))
+
+(* The write path's document check: a valid document is the canonical
+   record of the schema's fields. This is the one public validation
+   entry point, so callers do not need to reproduce the record rules. *)
+let validate_document (schema : schema) document =
+  match record_of_document schema document with
+  | Error _ as error -> error
+  | Ok entries -> canonical_record entries
 
 (* One step applied to the field list and the document together. A step
    that names a field the source does not have, or that would collide

@@ -69,6 +69,8 @@
             val of_csexp : Midden.Csexp.t -> (schema, error) result
             val to_csexp : schema -> Midden.Csexp.t
             val string_of_error : error -> string
+            val validate_document :
+              schema -> Midden.Csexp.t -> (Midden.Csexp.t, error) result
 
           A form is (schema <name> (version <n>) (fields (<field> ...))),
           with the name, version form, and fields form in that written
@@ -93,8 +95,13 @@
           each modifier appears once in optional-then-personal order, and a
           version below zero renders with '-' (of_csexp then refuses it as
           Bad_version). A hand-built empty name or ref renders literally,
-          and of_csexp refuses it as Malformed. This node does not hash or
-          register the schema and does not add a test file.
+          and of_csexp refuses it as Malformed. validate_document is the
+          write-path check: the document must be a canonical record whose
+          keys are exactly the schema's fields in byte order, and every
+          value must match its declared type (:int is an int64-backed
+          canonical decimal). It returns the canonical record or
+          Bad_document. This node does not hash or register the schema and
+          does not add a test file.
      |))
     )
     (verify

@@ -46,6 +46,9 @@
   "borg/schema.borg"
  )
  (inline
+  "borg/store.borg"
+ )
+ (inline
   "borg/projections.borg"
  )
  (inline
