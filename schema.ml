@@ -395,23 +395,31 @@ let value_matches_type typ value =
    declared field types. [in_order] is false only for the intermediate
    record built by lens steps, which is canonicalized after every value
    has been checked. Anything else is refused, never coerced. *)
+let is_optional_field (field : field) = List.mem Optional field.modifiers
+
 let validate_entries ~in_order (schema : schema) entries =
   let keys = List.map fst entries in
-  let expected =
-    List.sort String.compare
-      (List.map (fun (field : field) -> field.name) schema.fields)
-  in
   let sorted_keys = List.sort String.compare keys in
-  if sorted_keys <> expected then
+  let rec has_dup = function
+    | a :: (b :: _ as rest) -> String.equal a b || has_dup rest
+    | _ -> false
+  in
+  let schema_names = List.map (fun (f : field) -> f.name) schema.fields in
+  let unknown = List.find_opt (fun k -> not (List.mem k schema_names)) keys in
+  if has_dup sorted_keys then
+    Error (Bad_document "document contains duplicate keys")
+  else if unknown <> None then
     Error (Bad_document "document fields do not match the source schema")
-  else if in_order && keys <> expected then
+  else if in_order && keys <> sorted_keys then
     Error (Bad_document "document keys are not in canonical byte order")
   else
     let rec check = function
       | [] -> Ok entries
       | (field : field) :: rest -> (
           match List.assoc_opt field.name entries with
-          | None -> Error (Bad_document (Printf.sprintf "field %S is missing" field.name))
+          | None ->
+              if is_optional_field field then check rest
+              else Error (Bad_document (Printf.sprintf "field %S is missing" field.name))
           | Some value ->
               if value_matches_type field.typ value then check rest
               else

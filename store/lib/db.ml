@@ -155,8 +155,12 @@ let bootstrap_sql =
 CREATE TABLE IF NOT EXISTS midden_values (
   hash text PRIMARY KEY,
   bytes bytea NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('doc', 'schema', 'lens', 'program'))
+  kind text NOT NULL CHECK (kind IN ('doc', 'schema', 'lens', 'program', 'blob'))
 );
+
+ALTER TABLE midden_values DROP CONSTRAINT IF EXISTS midden_values_kind_check;
+ALTER TABLE midden_values ADD CONSTRAINT midden_values_kind_check
+  CHECK (kind IN ('doc', 'schema', 'lens', 'program', 'blob'));
 
 CREATE TABLE IF NOT EXISTS midden_commits (
   seq bigint PRIMARY KEY,
@@ -169,23 +173,73 @@ CREATE TABLE IF NOT EXISTS midden_commits (
   reason text NULL,
   tx uuid NOT NULL,
   at timestamptz NOT NULL,
-  chain text NOT NULL UNIQUE
+  chain text NOT NULL,
+  namespace text NOT NULL DEFAULT 'local'
 );
+
+ALTER TABLE midden_commits ADD COLUMN IF NOT EXISTS namespace text NOT NULL DEFAULT 'local';
+ALTER TABLE midden_commits DROP CONSTRAINT IF EXISTS midden_commits_chain_key;
+
+CREATE UNIQUE INDEX IF NOT EXISTS midden_commits_ns_chain
+  ON midden_commits (namespace, chain);
 
 CREATE INDEX IF NOT EXISTS midden_commits_entity_seq
   ON midden_commits (entity, seq);
 
+CREATE INDEX IF NOT EXISTS midden_commits_ns_entity_seq
+  ON midden_commits (namespace, entity, seq);
+
 CREATE TABLE IF NOT EXISTS midden_heads (
-  entity uuid PRIMARY KEY,
+  namespace text NOT NULL DEFAULT 'local',
+  entity uuid NOT NULL,
   head text NULL,
   schema text NULL,
-  seq bigint NOT NULL
+  seq bigint NOT NULL,
+  PRIMARY KEY (namespace, entity)
 );
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'midden_heads' AND column_name = 'namespace'
+  ) THEN
+    ALTER TABLE midden_heads ADD COLUMN namespace text NOT NULL DEFAULT 'local';
+    ALTER TABLE midden_heads DROP CONSTRAINT IF EXISTS midden_heads_pkey;
+    ALTER TABLE midden_heads ADD PRIMARY KEY (namespace, entity);
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS midden_schema_refs (
   name text PRIMARY KEY,
   hash text NOT NULL REFERENCES midden_values(hash),
   version integer NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS midden_schema_versions (
+  name text NOT NULL,
+  version integer NOT NULL,
+  hash text NOT NULL REFERENCES midden_values(hash),
+  PRIMARY KEY (name, version)
+);
+
+CREATE INDEX IF NOT EXISTS midden_schema_versions_hash
+  ON midden_schema_versions (hash);
+
+CREATE TABLE IF NOT EXISTS midden_projections (
+  name text PRIMARY KEY,
+  form_hash text NOT NULL,
+  form_bytes bytea NOT NULL,
+  schema_name text NOT NULL,
+  schema_version integer NOT NULL,
+  cursor_seq bigint NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS midden_cursors (
+  name text PRIMARY KEY,
+  after_seq bigint NOT NULL DEFAULT 0,
+  schemas text[] NOT NULL DEFAULT '{}',
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS midden_schema_migrations (
@@ -194,6 +248,9 @@ CREATE TABLE IF NOT EXISTS midden_schema_migrations (
 );
 
 INSERT INTO midden_schema_migrations (name) VALUES ('0001-init')
+ON CONFLICT (name) DO NOTHING;
+
+INSERT INTO midden_schema_migrations (name) VALUES ('0002-phase2')
 ON CONFLICT (name) DO NOTHING;
 |}
 

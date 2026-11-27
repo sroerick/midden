@@ -97,11 +97,13 @@
           Bad_version). A hand-built empty name or ref renders literally,
           and of_csexp refuses it as Malformed. validate_document is the
           write-path check: the document must be a canonical record whose
-          keys are exactly the schema's fields in byte order, and every
-          value must match its declared type (:int is an int64-backed
-          canonical decimal). It returns the canonical record or
-          Bad_document. This node does not hash or register the schema and
-          does not add a test file.
+          keys are in byte order, containing every required schema field
+          (and any present :optional fields), and every value must match
+          its declared type (:int is an int64-backed canonical decimal).
+          An absent :optional field is omitted canonically from the
+          record and projects to SQL NULL in default views. It returns
+          the canonical record or Bad_document. This node does not hash
+          or register the schema and does not add a test file.
      |))
     )
     (verify

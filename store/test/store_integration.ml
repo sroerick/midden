@@ -266,9 +266,11 @@ let clean_database db =
      collide_src__midden_previous, \"card__midden_build\", \
      \"card__midden_previous\", \"kitchen__midden_build\", \
      \"kitchen__midden_previous\", \"note__midden_build\", \
-     \"note__midden_previous\" CASCADE";
-  Db.q_unit db "TRUNCATE midden_commits, midden_heads, midden_schema_refs, \
-                midden_values CASCADE"
+     \"note__midden_previous\", card_open, card_counts, card_sum CASCADE";
+  Db.q_unit db
+    "TRUNCATE midden_commits, midden_heads, midden_schema_refs, \
+     midden_schema_versions, midden_projections, midden_cursors, \
+     midden_values CASCADE"
 
 let count_commits db =
   match Db.q db "SELECT count(*) FROM midden_commits" with
@@ -292,7 +294,7 @@ let global_commits db =
     "SELECT c.seq, c.entity::text, c.prev, c.head, c.schema, c.author, \
      c.actor, c.reason, c.tx::text, to_char(c.at AT TIME ZONE 'UTC', \
      'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), c.chain FROM midden_commits c \
-     ORDER BY c.seq"
+     WHERE c.namespace = 'local' ORDER BY c.seq"
   |> List.map (fun row ->
          {
            Log_commits.seq = int_of_row row 0;
@@ -1238,6 +1240,222 @@ let run ~clock () =
   check "a refused schema name left a ref"
     (schema_ref_version db "midden_internal_evil" = None
     && schema_ref_version db long_name = None);
+
+  (* --- Phase 2 extensions --- *)
+
+  (* 1. Lock-free kind-blind blob CAS, including schema bytes pre-stored as blob. *)
+  let blob_bytes = "\x00\x01\x02tpack-raw-bytes\xf2" in
+  let blob_hash = expect_ok "put_blob" (Store.put_blob store blob_bytes) in
+  check "has_blob true" (expect_ok "has_blob" (Store.has_blob store blob_hash));
+  check "blob_len matches"
+    (expect_ok "blob_len" (Store.blob_len store blob_hash)
+    = Some (String.length blob_bytes));
+  check "get_blob matches"
+    (expect_ok "get_blob" (Store.get_blob store blob_hash) = Some blob_bytes);
+  check "has_blob false for missing"
+    (not (expect_ok "has_blob missing" (Store.has_blob store (String.make 64 '0'))));
+  (* Pre-storing a schema's exact bytes as a blob must not block register_schema or load_schemas. *)
+  let preblob_schema_form =
+    form
+      [ atom "schema"; atom "preblob"; form [ atom "version"; atom "1" ];
+        form [ atom "fields"; form [ atom "k"; atom ":string" ] ] ]
+  in
+  let preblob_parsed =
+    expect_schema_ok "parse preblob schema" (Schema.of_csexp preblob_schema_form)
+  in
+  let preblob_bytes = Csexp.encode (Schema.to_csexp preblob_parsed) in
+  let preblob_h = expect_ok "put_blob schema bytes" (Store.put_blob store preblob_bytes) in
+  let preblob_reg =
+    expect_ok "register preblob schema" (Store.register_schema store preblob_schema_form)
+  in
+  check "preblob schema hash matches blob hash" (preblob_reg.hash = preblob_h);
+  let preblob_entity = Entity_id.of_key ~namespace:"preblob" "one" in
+  ignore
+    (expect_ok "write under preblob schema"
+       (Store.put store ~entity:preblob_entity ~prev:None ~schema:preblob_reg.hash
+          ~author:"alice" (form [ form [ atom "k"; atom "v" ] ])));
+  Db.q_unit db "DROP TABLE IF EXISTS preblob CASCADE";
+
+  (* 2. Canonical :optional field absence -> SQL NULL. *)
+  let entity_opt = Entity_id.of_key ~namespace:"kitchen" "no-notes" in
+  let kitchen_no_notes =
+    form
+      [ form [ atom "active"; atom "false" ];
+        form [ atom "blob"; atom "b" ];
+        form [ atom "labels"; form [] ];
+        form [ atom "seen"; atom "2026-11-27T13:00:00Z" ];
+        form [ atom "title"; atom "no notes" ] ]
+  in
+  ignore
+    (expect_ok "write kitchen with omitted optional notes"
+       (Store.put store ~entity:entity_opt ~prev:None ~schema:kitchen.hash
+          ~author:"bob" kitchen_no_notes));
+  (match
+     Db.q ~params:[ Pgx.Value.of_string entity_opt ] db
+       "SELECT notes FROM kitchen WHERE entity = $1::uuid"
+   with
+  | [ row ] -> check "omitted optional field did not project as SQL NULL" (cell row 0 = None)
+  | rows -> failf "expected 1 kitchen optional row, got %d" (List.length rows));
+  (match expect_ok "get kitchen with omitted optional" (Store.get store ~entity:entity_opt) with
+  | Some s -> check "omitted optional did not round-trip" (s.document = kitchen_no_notes)
+  | None -> failf "kitchen optional row disappeared");
+
+  (* 3. Durable Midden.Declarative projections (row-level + grouped aggregate + delete retraction). *)
+  let card_open_form =
+    form
+      [ atom "projection"; atom "card_open";
+        form [ atom "reads"; atom "card"; atom "3" ];
+        form [ atom "where"; form [ atom "="; atom "done"; atom "false" ] ];
+        form [ atom "columns"; atom "label"; atom "priority"; form [ atom "owner"; atom "author" ] ];
+        form [ atom "index"; form [ atom "priority" ] ] ]
+  in
+  let p_open = expect_ok "define card_open" (Store.define_projection store card_open_form) in
+  let p_open2 = expect_ok "define card_open idempotent" (Store.define_projection store card_open_form) in
+  check "define_projection not idempotent" (p_open.form_hash = p_open2.form_hash);
+
+  let card_counts_form =
+    form
+      [ atom "projection"; atom "card_counts";
+        form [ atom "reads"; atom "card"; atom "3" ];
+        form [ atom "group"; atom "done" ];
+        form [ atom "aggregate"; form [ atom "count" ]; form [ atom "sum"; atom "priority" ] ] ]
+  in
+  ignore (expect_ok "define card_counts" (Store.define_projection store card_counts_form));
+
+  let read_counts () =
+    Db.q db "SELECT done, count, sum_priority FROM card_counts ORDER BY done"
+    |> List.map (fun r -> (bool_of_row r 0, int_of_row r 1, int_of_row r 2))
+  in
+  let read_open () =
+    Db.q db "SELECT entity::text, label, priority, owner FROM card_open ORDER BY entity::text"
+    |> List.map (fun r -> (text_of_row r 0, cell r 1, int_of_row r 2, cell r 3))
+  in
+
+  let e_proj = Entity_id.of_key ~namespace:"card" "proj-1" in
+  let card_v3_doc ~label ~done_ ~priority =
+    form
+      [ form [ atom "done"; atom (if done_ then "true" else "false") ];
+        form [ atom "label"; atom label ];
+        form [ atom "lane"; atom lane ];
+        form [ atom "owner-email"; atom "p@example.invalid" ];
+        form [ atom "priority"; atom (string_of_int priority) ];
+        form [ atom "score"; atom "1" ] ]
+  in
+  let r_p1 =
+    expect_ok "put proj card open"
+      (Store.put store ~entity:e_proj ~prev:None ~schema:card_v3.hash
+         ~author:"proj-a" (card_v3_doc ~label:"open item" ~done_:false ~priority:5))
+  in
+  check "card_open contains new open item"
+    (List.exists (fun (e, l, p, o) -> e = e_proj && l = Some "open item" && p = 5 && o = Some "proj-a") (read_open ()));
+  let counts_after_open = read_counts () in
+  (* Flip from done=false to done=true: must retract from false and add to true, and remove from card_open. *)
+  let r_p2 =
+    expect_ok "flip proj card done"
+      (Store.put store ~entity:e_proj ~prev:(Some r_p1.head) ~schema:card_v3.hash
+         ~author:"proj-b" (card_v3_doc ~label:"done item" ~done_:true ~priority:7))
+  in
+  check "card_open did not retract flipped item"
+    (not (List.exists (fun (e, _, _, _) -> e = e_proj) (read_open ())));
+  let counts_after_flip = read_counts () in
+  check "card_counts did not update on flip" (counts_after_flip <> counts_after_open);
+
+  (* Rebuild both projections and verify exact equality with incremental state. *)
+  let open_before_rebuild = read_open () in
+  expect_ok "rebuild card_open" (Store.rebuild_projection store ~name:"card_open");
+  expect_ok "rebuild card_counts" (Store.rebuild_projection store ~name:"card_counts");
+  check "card_open incremental != rebuild" (read_open () = open_before_rebuild);
+  check "card_counts incremental != rebuild" (read_counts () = counts_after_flip);
+
+  (* 4. Store.delete tombstone: removes from default view, retracts from projections, keeps history. *)
+  (match Store.delete store ~entity:e_proj ~prev:(Some r_p1.head) ~author:"proj-b" () with
+  | Error (Store.Conflict _) -> ()
+  | _ -> failf "stale delete was accepted");
+  let del_r =
+    expect_ok "delete proj card"
+      (Store.delete store ~entity:e_proj ~prev:(Some r_p2.head) ~author:"proj-b"
+         ~reason:"cleanup" ())
+  in
+  check "get after delete is not None"
+    (expect_ok "get deleted" (Store.get store ~entity:e_proj) = None);
+  (match expect_ok "head after delete" (Store.head store ~entity:e_proj) with
+  | Some h -> check "tombstone head not None" (h.head = None && h.seq = del_r.seq)
+  | None -> failf "tombstone head disappeared");
+  check "default view still contains deleted entity"
+    (card_v3_row db e_proj = None);
+  check "history lost tombstone commit"
+    (List.length (expect_ok "history after delete" (Store.history store ~entity:e_proj)) = 3);
+  let counts_after_delete = read_counts () in
+  expect_ok "rebuild card_counts after delete" (Store.rebuild_projection store ~name:"card_counts");
+  check "card_counts after delete != rebuild" (read_counts () = counts_after_delete);
+  check_global_log "after delete and projections" db;
+
+  (* 5. Durable Midden.Subscriptions cursors. *)
+  let cur0 =
+    expect_ok "subscribe cards"
+      (Store.subscribe store ~name:"card-watcher" ~after:0 ~schemas:[ "card" ])
+  in
+  check "cursor starts at 0" (cur0.after = 0);
+  let evs = expect_ok "poll cards" (Store.poll store ~name:"card-watcher" ~limit:100 ()) in
+  check "poll returned no card events" (List.length evs > 0);
+  check "poll included tombstone event for card"
+    (List.exists (fun (ev : Store.subscription_event) -> ev.commit.seq = del_r.seq) evs);
+  let last_ev_seq = (List.nth evs (List.length evs - 1)).commit.seq in
+  let cur1 = expect_ok "ack cards" (Store.ack store ~name:"card-watcher" ~seq:last_ev_seq) in
+  check "ack did not advance cursor" (cur1.after = last_ev_seq);
+  (match Store.ack store ~name:"card-watcher" ~seq:(last_ev_seq - 1) with
+  | Error (Store.Stale_ack _) -> ()
+  | _ -> failf "stale ack was accepted");
+  let cur_again =
+    expect_ok "idempotent subscribe preserves cursor"
+      (Store.subscribe store ~name:"card-watcher" ~after:0 ~schemas:[ "card" ])
+  in
+  check "idempotent subscribe rewound cursor" (cur_again.after = last_ev_seq);
+  check "poll after full ack not empty"
+    (expect_ok "poll empty" (Store.poll store ~name:"card-watcher" ()) = []);
+
+  (* 6. Peer sync: commits_window with LAG(chain) + apply_peer_window under ns/<peer>. *)
+  let win =
+    expect_ok "commits_window card"
+      (Store.commits_window store ~schemas:[ "card" ] ~after_seq:0 ~limit:50 ())
+  in
+  check "commits_window returned empty" (List.length win > 0);
+  let applied =
+    expect_ok "apply_peer_window"
+      (Store.apply_peer_window store ~peer:"peer-a"
+         ~blobs:[ (blob_hash, blob_bytes) ] win)
+  in
+  check "apply_peer_window applied wrong count" (applied = List.length win);
+  let applied_again =
+    expect_ok "apply_peer_window idempotent"
+      (Store.apply_peer_window store ~peer:"peer-a" win)
+  in
+  check "apply_peer_window not idempotent" (applied_again = 0);
+  let peer_heads = expect_ok "heads_in peer-a" (Store.heads_in store ~namespace:"ns/peer-a") in
+  check "peer-a has no heads" (List.length peer_heads > 0);
+  check "peer-a get_in finds entity"
+    (expect_ok "get_in peer-a" (Store.get_in store ~namespace:"ns/peer-a" ~entity) <> None);
+  (* Tampered peer commit must be rejected as Corrupt. *)
+  let tampered =
+    match win with
+    | first_row :: _ ->
+        [ { first_row with commit = { first_row.commit with chain = String.make 64 'f' } } ]
+    | [] -> []
+  in
+  (match Store.apply_peer_window store ~peer:"peer-bad" tampered with
+  | Error (Store.Corrupt _) -> ()
+  | _ -> failf "tampered peer commit was accepted");
+  (* Local log chain must remain completely intact after peer sync! *)
+  check_global_log "after peer sync" db;
+
+  (* Clean up rebuild_heads across namespaces too. *)
+  let local_heads_before = expect_ok "local heads before rebuild2" (Store.heads store) in
+  let peer_heads_before = expect_ok "peer heads before rebuild2" (Store.heads_in store ~namespace:"ns/peer-a") in
+  expect_ok "rebuild_heads multi-ns" (Store.rebuild_heads store);
+  check "rebuild_heads broke local heads"
+    (expect_ok "local heads after rebuild2" (Store.heads store) = local_heads_before);
+  check "rebuild_heads broke peer heads"
+    (expect_ok "peer heads after rebuild2" (Store.heads_in store ~namespace:"ns/peer-a") = peer_heads_before);
 
   (* A real second process proves persistence across process death, not
      merely across a second pool in this process. Pass the exact expected

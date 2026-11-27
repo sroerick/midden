@@ -1,0 +1,5 @@
+(library
+ (name midden_local)
+ (public_name midden.local)
+ (modules local_store)
+ (libraries midden unix digestif))
