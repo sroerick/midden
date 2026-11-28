@@ -89,6 +89,26 @@ let check_full_form () =
         | Error error ->
             failf "the rendered form was refused: %s" (string_of_error error)
 
+(* Version 0 is legal, and an absent clause is omitted rather than written
+   empty: a reads-only form is exactly what it renders back. *)
+let check_minimal_and_version_zero () =
+  let minimal =
+    form
+      [ atom "projection"; atom "p";
+        form [ atom "reads"; atom "card"; atom "0" ] ]
+  in
+  match Declarative.of_csexp minimal with
+  | Error error ->
+      failf "a version-0 reads-only form was refused: %s"
+        (Declarative.string_of_error error)
+  | Ok parsed ->
+      if parsed.Declarative.version <> 0 then
+        failf "a version-0 form parsed version %d" parsed.Declarative.version;
+      let rendered = Declarative.to_csexp parsed in
+      if rendered <> minimal then
+        failf "a reads-only form rendered %s, expected %s"
+          (Csexp.encode rendered) (Csexp.encode minimal)
+
 let check_literals_and_predicates () =
   let lit spelling =
     match Declarative.of_csexp (projection [ form [ atom "where"; form [ atom "="; atom "a"; atom spelling ] ] ]) with
@@ -106,7 +126,7 @@ let check_literals_and_predicates () =
     (fun spelling ->
       expect_refused ("the literal " ^ spelling) "Malformed"
         (projection [ form [ atom "where"; form [ atom "="; atom "a"; atom spelling ] ] ]))
-    [ "bare"; "01"; "-0"; "+1"; "1.0" ];
+      [ "bare"; "01"; "-0"; "+1"; "1.0"; "999999999999999999999999" ];
   let open Declarative in
   let check_predicate label spelling expected =
     match of_csexp (projection [ form [ atom "where"; form [ atom "not"; form [ atom spelling ] ] ] ]) with
@@ -141,7 +161,12 @@ let check_refusals () =
       [ form [ atom "index"; form [ atom "a" ] ];
         form [ atom "group"; atom "a" ] ];
       [ form [ atom "columns"; atom "a";
-               form [ atom "a"; atom "source" ] ] ] ];
+               form [ atom "a"; atom "source" ] ] ];
+      [ form [ atom "group"; atom "" ] ];
+      [ form [ atom "columns"; form [ atom ""; atom "source" ] ] ];
+      [ form [ atom "columns"; form [ atom "output"; atom "" ] ] ];
+      (* projections read one schema: there is no join clause to write *)
+      [ form [ atom "join"; atom "cards"; atom "lane" ] ] ];
   List.iter
     (fun version ->
       expect_refused ("the version " ^ version) "Malformed"
@@ -186,6 +211,7 @@ let check_hash () =
 
 let () =
   check_full_form ();
+  check_minimal_and_version_zero ();
   check_literals_and_predicates ();
   check_refusals ();
   check_aggregates ();

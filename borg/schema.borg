@@ -1,13 +1,13 @@
 (project midden-schema
  (doc "Midden book chapter: schema - data shapes declared as s-expression values, cited by hash, evolved by lenses instead of migrations.")
- (status planned)
+ (status implemented)
  (convention ocaml-dune)
  (section schema
   (doc "A schema is a value. Documents cite their schema hash. A new version is a new value plus a lens from the old one.")
-  (status planned)
+  (status implemented)
   (subsection declaration
    (doc "The schema form")
-   (status planned)
+   (status implemented)
    (details
     (doc (|
          Schemas are s-expressions in the same reader family as Borge,
@@ -42,7 +42,7 @@
    )
    (subsection form
     (doc "The schema-form reader and validator")
-    (status planned)
+    (status implemented)
     (execution
      (scope m1)
      (kind code))
@@ -111,7 +111,7 @@
    )
    (subsection form-tests
     (doc "Independent conformance tests for the schema form")
-    (status planned)
+    (status implemented)
     (execution
      (scope m1)
      (kind test)
@@ -147,7 +147,7 @@
   )
   (subsection encoding
    (doc "One canonical byte encoding for every value")
-   (status planned)
+   (status implemented)
    (details
     (doc (|
          DECISION (2026-11-24): canonical s-expressions (Rivest
@@ -165,7 +165,7 @@
    )
    (subsection csexp
     (doc "The canonical encoder and decoder")
-    (status planned)
+    (status implemented)
     (execution
      (scope m1)
      (kind code))
@@ -201,7 +201,7 @@
    )
    (subsection csexp-tests
     (doc "Independent conformance tests for the canonical encoding")
-    (status planned)
+    (status implemented)
     (execution
      (scope m1)
      (kind test)
@@ -229,7 +229,7 @@
    )
    (subsection canonical-record
     (doc "Canonical records: byte-sorted keys, no duplicates, canonical integers")
-    (status planned)
+    (status implemented)
     (execution
      (scope m1)
      (kind code))
@@ -261,7 +261,7 @@
    )
    (subsection canonical-record-tests
     (doc "Independent conformance tests for canonical records")
-    (status planned)
+    (status implemented)
     (execution
      (scope m1)
      (kind test)
@@ -291,7 +291,7 @@
   )
   (subsection lenses
    (doc "Evolving a schema without a migration")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -381,7 +381,7 @@
   )
   (subsection lenses-tests
    (doc "Independent conformance tests for schema lenses")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind test)
@@ -420,7 +420,7 @@
   )
   (subsection borge-binding
    (doc "Books pin schema hashes")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -496,7 +496,7 @@
   )
   (subsection borge-binding-tests
    (doc "Independent conformance tests for book-pinned schema hashes")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind test)

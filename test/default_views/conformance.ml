@@ -115,11 +115,23 @@ let check_empty_schema () =
       failf "an empty hand-built schema was refused: %s"
         (Default_views.string_of_error error)
 
+(* The array spelling comes from the element type: :list :string is text[]. *)
+let check_array_spelling () =
+  let value =
+    parse "the array schema"
+      (schema [ field "tags" ":list" [ atom ":string" ] ])
+  in
+  expect_columns "an array of text" (plan "the array schema" value)
+    [ ("tags", "text[]", false); ("entity", "uuid", false);
+      ("seq", "bigint", false); ("author", "text", false);
+      ("at", "timestamptz", false) ]
+
 let () =
   check_mapping ();
   check_personal_omitted_before_clash ();
   check_clash ();
   check_empty_schema ();
+  check_array_spelling ();
   if !failures > 0 then begin
     Printf.printf "default-views-conformance: %d failure(s)\n" !failures;
     exit 1

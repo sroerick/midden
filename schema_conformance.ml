@@ -225,6 +225,48 @@ let check_normalizes_hand_built () =
           failf "the normalized hand-built value round-tripped to %s"
             (show (Schema.to_csexp round))
 
+(* A hand-built value renders its edges literally: a version below zero
+   carries '-', and an empty name or :ref target renders as an empty atom.
+   of_csexp then refuses each with its named constructor, so the reader
+   remains the only thing that accepts a form. *)
+let refuse_rendered label schema expected tag =
+  let rendered = Schema.to_csexp schema in
+  if rendered <> expected then
+    failf "%s encoded %s, expected %s" label (show rendered) (show expected)
+  else
+    match parse rendered with
+    | Error error ->
+        let actual = error_tag error in
+        if actual <> tag then
+          failf "%s was refused with %s, expected %s" label actual tag
+    | Ok _ -> failf "%s was accepted" label
+
+let check_normalizes_hand_built_edges () =
+  let field =
+    { Schema.name = "f"; typ = Schema.Atom Schema.String; modifiers = [] }
+  in
+  let rendered_fields = fields_form [ form [ atom "f"; atom ":string" ] ] in
+  refuse_rendered "a negative hand-built version"
+    Schema.{ name = "card"; version = -1; lens = None; fields = [ field ] }
+    (form
+       [ atom "schema"; atom "card"; form [ atom "version"; atom "-1" ];
+         rendered_fields ])
+    "Bad_version";
+  refuse_rendered "an empty hand-built name"
+    Schema.{ name = ""; version = 1; lens = None; fields = [ field ] }
+    (form
+       [ atom "schema"; atom ""; form [ atom "version"; atom "1" ];
+         rendered_fields ])
+    "Malformed";
+  refuse_rendered "an empty hand-built :ref target"
+    Schema.
+      { name = "card"; version = 1; lens = None;
+        fields = [ { Schema.name = "f"; typ = Schema.Ref ""; modifiers = [] } ] }
+    (form
+       [ atom "schema"; atom "card"; form [ atom "version"; atom "1" ];
+         fields_form [ form [ atom "f"; atom ":ref"; atom "" ] ] ])
+    "Malformed"
+
 (* version 0 parses; a sign or a leading zero does not. *)
 let check_version () =
   (match parse (schema_with_version "0") with
@@ -362,6 +404,7 @@ let () =
   check_types ();
   check_sorted_and_modifier_order ();
   check_normalizes_hand_built ();
+  check_normalizes_hand_built_edges ();
   check_version ();
   check_refusals ();
   if !failures > 0 then begin

@@ -104,6 +104,29 @@ let check_arithmetic () =
     (Projection.apply table
        [ Projection.Subtract { key = "lane"; column = "missing"; delta = 1 } ])
 
+(* A program's arithmetic is OCaml int arithmetic: overflow wraps rather than
+   becoming an error. *)
+let check_overflow_wraps () =
+  let table =
+    expect_ok "the overflow row"
+      (Projection.apply Projection.empty
+         [ upsert "k" [ ("n", Projection.Int max_int) ] ])
+  in
+  let table =
+    expect_ok "adding past max_int"
+      (Projection.apply table
+         [ Projection.Add { key = "k"; column = "n"; delta = 1 } ])
+  in
+  expect_row "the wrapped cell" (Projection.get table "k")
+    [ ("n", Projection.Int min_int) ];
+  let table =
+    expect_ok "subtracting below min_int"
+      (Projection.apply table
+         [ Projection.Subtract { key = "k"; column = "n"; delta = 1 } ])
+  in
+  expect_row "the subtracted wrap" (Projection.get table "k")
+    [ ("n", Projection.Int max_int) ]
+
 let check_duplicate_cell_uses_first () =
   let table =
     expect_ok "the duplicate cell row"
@@ -147,6 +170,7 @@ let () =
   check_upsert_delete ();
   check_order ();
   check_arithmetic ();
+  check_overflow_wraps ();
   check_duplicate_cell_uses_first ();
   check_failure_sequence ();
   if !failures > 0 then begin

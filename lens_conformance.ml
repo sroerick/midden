@@ -343,7 +343,48 @@ let check_step_refusals () =
   expect_parse_refused "a :bool default that is not true or false" "Malformed"
     (target
        [ form [ atom "add"; atom "p"; atom ":bool"; atom "yes" ] ]
-       (both @ [ field "p" ":bool" [] ]))
+       (both @ [ field "p" ":bool" [] ]));
+  (* only :string, :int and :bool defaults are supported *)
+  List.iter
+    (fun spelling ->
+      expect_parse_refused
+        ("an add " ^ spelling ^ " default")
+        "Unsupported_step"
+        (target
+           [ form [ atom "add"; atom "p"; atom spelling; atom "x" ] ]
+           (both @ [ field "p" spelling [] ])))
+    [ ":time"; ":bytes"; ":any" ]
+
+(* A lens whose steps leave no field is refused: registration must not accept
+   a transformation that produces an empty record. Such a target cannot be
+   written as a form (of_csexp refuses empty fields), so this is the
+   document-free lens_total on a hand-built target. *)
+let check_empty_result () =
+  match Schema.of_csexp order_source with
+  | Error error -> failf "the order source was refused with %s" (error_tag error)
+  | Ok source ->
+      let target =
+        Schema.
+          {
+            name = "order";
+            version = 2;
+            lens = Some (1, [ Schema.Drop "a"; Schema.Drop "b" ]);
+            fields = [];
+          }
+      in
+      (match Schema.lens_total source target with
+      | Error (Schema.Step_failed _) -> ()
+      | Error error ->
+          failf "an empty-result lens was refused with %s" (error_tag error)
+      | Ok () -> failf "a lens that leaves no field was accepted");
+      match
+        Schema.apply_lens source target
+          (record [ ("a", "kept"); ("b", "dropped") ])
+      with
+      | Error (Schema.Step_failed _) -> ()
+      | Error error ->
+          failf "applying an empty-result lens failed with %s" (error_tag error)
+      | Ok _ -> failf "an empty-result lens was applied"
 
 (* A document must match the source schema's field types and canonical key
    order before a lens may transform it. *)
@@ -410,6 +451,7 @@ let () =
   check_source_lens ();
   check_lens_total ();
   check_step_refusals ();
+  check_empty_result ();
   check_document_conformance ();
   check_unsupported ();
   if !failures > 0 then begin

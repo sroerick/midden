@@ -7,7 +7,7 @@
   (status planned)
   (subsection default-views
    (doc "Every schema gets a typed table for free")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -81,7 +81,7 @@
   )
   (subsection declarative
    (doc "A form, not a program, for the common cases")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -195,7 +195,7 @@
   )
   (subsection joins
    (doc "Projections are single-schema; joins happen at read time in Postgres")
-   (status planned)
+   (status implemented)
    (details
     (doc (|
          RULE: a projection reads ONE schema. It never copies a field
@@ -225,7 +225,7 @@
   )
   (subsection contract
    (doc "What a projection program receives and returns")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -339,7 +339,7 @@
   )
   (subsection failure
    (doc "A commit a projection cannot process stops that projection")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -403,7 +403,7 @@
   )
   (subsection personal-data
    (doc "Projections never hold plaintext personal fields")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -462,7 +462,7 @@
   )
   (subsection rebuild-and-swap
    (doc "The replacement for migrations")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -518,7 +518,7 @@
   )
   (subsection as-of
    (doc "Historical reads")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -588,7 +588,7 @@
   )
   (subsection subscriptions
    (doc "Reacting to changes")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -649,7 +649,7 @@
   )
   (subsection read-your-writes
    (doc "Projections lag; writers can wait")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
