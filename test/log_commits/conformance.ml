@@ -35,19 +35,23 @@ let hash ~prev_chain =
     ~head:(Some "h1") ~schema:(Some "s1") ~author:"u1" ~actor:None
     ~reason:None ~tx:"t1" ~at
 
-let row ?(seq = 1) ~prev_chain () =
+let hash_of ~prev ~head ~prev_chain =
+  Log_commits.chain_hash ~prev_chain ~entity:"card" ~prev ~head
+    ~schema:(Some "s1") ~author:"u1" ~actor:None ~reason:None ~tx:"t1" ~at
+
+let row ?(seq = 1) ?(prev = None) ?(head = Some "h1") ~prev_chain () =
   {
     Log_commits.seq;
     entity = "card";
-    prev = None;
-    head = Some "h1";
+    prev;
+    head;
     schema = Some "s1";
     author = "u1";
     actor = None;
     reason = None;
     tx = "t1";
     at;
-    chain = hash ~prev_chain;
+    chain = hash_of ~prev ~head ~prev_chain;
   }
 
 (* A row record, as a field list, so a case can edit exactly one field. *)
@@ -158,6 +162,22 @@ let check_round_trip () =
             (Log_commits.string_of_error error)
       | Ok decoded -> if decoded <> chained then failf "chained round-trip changed the row"
 
+(* A tombstone commit is a row with head = NULL that names the head it read:
+   ordinary delete appends history, it does not erase the previous commit.
+   head and prev are optional atoms, so both directions must survive. *)
+let check_tombstone_round_trip () =
+  let original = row ~prev:(Some "h0") ~head:None ~prev_chain:None () in
+  match Log_commits.of_record ~prev_chain:None (Log_commits.to_record original) with
+  | Error error ->
+      failf "tombstone round-trip refused a valid row: %s"
+        (Log_commits.string_of_error error)
+  | Ok decoded ->
+      if decoded <> original then failf "tombstone round-trip changed the row";
+      if decoded.Log_commits.head <> None then
+        failf "a tombstone head did not come back None";
+      if decoded.Log_commits.prev <> Some "h0" then
+        failf "a tombstone lost the head it named as prev"
+
 let expect_bad_chain label record =
   match Log_commits.of_record ~prev_chain:None record with
   | Error (Log_commits.Bad_chain _) -> ()
@@ -217,6 +237,7 @@ let () =
   check_seq_not_hashed ();
   check_published_vectors ();
   check_round_trip ();
+  check_tombstone_round_trip ();
   check_of_record_refusals ();
   if !failures > 0 then begin
     Printf.printf "log-commits-conformance: %d failure(s)\n" !failures;

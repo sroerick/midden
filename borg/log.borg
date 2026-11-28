@@ -7,7 +7,7 @@
   (status planned)
   (subsection values
    (doc "Documents and schemas are immutable values addressed by sha256")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -65,7 +65,7 @@
   )
   (subsection values-tests
    (doc "Independent conformance tests for immutable values")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind test)
@@ -95,7 +95,7 @@
   )
   (subsection commits
    (doc "One append-only row per entity write")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -188,7 +188,7 @@
   )
   (subsection commits-tests
    (doc "Independent conformance tests for commit rows and chain hashes")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind test)
