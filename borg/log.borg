@@ -239,7 +239,7 @@
   )
   (subsection ordering
    (doc "Global sequence for readers, per-entity chain for writers")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -313,7 +313,7 @@
   )
   (subsection ordering-tests
    (doc "Independent conformance tests for sequence and conflict")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind test)
@@ -352,7 +352,7 @@
   )
   (subsection refs
    (doc "Entity heads are a derived index, not a second truth")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -404,7 +404,7 @@
   )
   (subsection refs-tests
    (doc "Independent conformance tests for the derived head index")
-   (status planned)
+     (status implemented)
    (execution
     (scope m1)
     (kind test)

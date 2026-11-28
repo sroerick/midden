@@ -77,6 +77,66 @@ let check_create () =
           "c1"
   | commits -> failf "create: %d commits, expected 1" (List.length commits)
 
+(* The store groups commits by tx and keeps the attribution fields, so append
+   must carry the whole write through unchanged. *)
+let check_write_fields_carried () =
+  let write =
+    {
+      Log_ordering.entity = "doc/a";
+      prev = None;
+      head = Some "c1";
+      schema = Some "sch1";
+      author = "alice";
+      actor = Some "agent-7";
+      reason = Some "card-42";
+      tx = "tx-42";
+      at = "2026-11-22T00:00:00Z";
+      chain = "chain-1";
+    }
+  in
+  match Log_ordering.append Log_ordering.empty write with
+  | Error e ->
+      failf "write fields: refused with %s" (Log_ordering.string_of_error e)
+  | Ok (_, t) -> (
+      match Log_ordering.commits t with
+      | [ (1, recorded) ] ->
+          if recorded <> write then
+            failf "write fields: append changed the write"
+      | commits ->
+          failf "write fields: %d commits, expected 1" (List.length commits))
+
+(* Ordinary delete: a commit whose head is NULL names the head it read, stays
+   in the log, and leaves the entity's current head None. History stays. *)
+let check_tombstone_keeps_history () =
+  let _, t =
+    expect_ok "create"
+      (append Log_ordering.empty ~entity:"doc/a" ~prev:None ~head:(Some "c1")
+         ~chain:"chain-1")
+  in
+  let seq, t =
+    expect_ok "tombstone"
+      (append t ~entity:"doc/a" ~prev:(Some "c1") ~head:None ~chain:"chain-2")
+  in
+  if seq <> 2 then failf "tombstone: seq %d, expected 2" seq;
+  expect_seq "tombstone" t 3;
+  (match Log_ordering.commits t with
+  | [ (1, create); (2, delete) ] ->
+      if create.Log_ordering.head <> Some "c1" then
+        failf "tombstone: the create commit was lost";
+      if delete.Log_ordering.prev <> Some "c1" then
+        failf "tombstone: prev %s, expected Some \"c1\""
+          (string_of_head delete.Log_ordering.prev);
+      if delete.Log_ordering.head <> None then
+        failf "tombstone: head %s, expected none"
+          (string_of_head delete.Log_ordering.head)
+  | commits -> failf "tombstone: %d commits, expected 2" (List.length commits));
+  (* A tombstoned entity's current head is None, so a recreate is accepted. *)
+  let seq, _ =
+    expect_ok "recreate after tombstone"
+      (append t ~entity:"doc/a" ~prev:None ~head:(Some "c2") ~chain:"chain-3")
+  in
+  if seq <> 3 then failf "recreate after tombstone: seq %d, expected 3" seq
+
 let check_write_naming_head () =
   let _, t =
     expect_ok "create"
@@ -215,6 +275,8 @@ let () =
   check_stale_head ();
   check_independent_entities ();
   check_chain_carried ();
+  check_write_fields_carried ();
+  check_tombstone_keeps_history ();
   if !failures > 0 then begin
     Printf.printf "log-ordering-conformance: %d failure(s)\n" !failures;
     exit 1
