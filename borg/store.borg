@@ -7,7 +7,7 @@
   (status planned)
   (subsection durable-write
    (doc "One durable commit, one derived head, one derived default view")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))

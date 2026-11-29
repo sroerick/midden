@@ -344,6 +344,28 @@ let run ~clock () =
   let store = Store.connect ~size:2 config in
   check "Postgres ping failed" (Store.ping store = ());
 
+  (* The bootstrap creates exactly the relations the book names, and the
+     migration markers that record the storage generation. The book's
+     durable write path is a statement about these tables, so their
+     presence is checked before any write. *)
+  let book_tables =
+    Db.q db
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND \
+       tablename IN ('midden_values', 'midden_commits', 'midden_heads', \
+       'midden_schema_refs', 'midden_schema_migrations') ORDER BY tablename"
+    |> List.map (fun row -> text_of_row row 0)
+  in
+  check "the bootstrap is missing a book relation"
+    (book_tables =
+     [ "midden_commits"; "midden_heads"; "midden_schema_migrations";
+       "midden_schema_refs"; "midden_values" ]);
+  let migrations =
+    Db.q db "SELECT name FROM midden_schema_migrations ORDER BY name"
+    |> List.map (fun row -> text_of_row row 0)
+  in
+  check "the bootstrap did not record the migration markers"
+    (migrations = [ "0001-init"; "0002-phase2" ]);
+
   let schema = expect_ok "register card v1" (Store.register_schema store card_schema) in
   let parsed = expect_schema_ok "parse the card schema" (Schema.of_csexp card_schema) in
   let expected_hash = Borge_binding.schema_hash parsed in
