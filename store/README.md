@@ -16,6 +16,12 @@ The development cluster listens on the socket directory `/tmp`, port
 `5438`, database and user `midden`. It is deliberately separate from
 tuna's clusters.
 
+`MIDDEN_TEST_PG` is the suite's gate. Unset, the suite prints `SKIP` and
+exits 0 so a machine without Postgres is never a red build. Set to
+anything other than `1` (`true`, `TRUE`, empty), the gate is
+misconfigured and the suite fails instead of reporting a vacuous green;
+`MIDDEN_TEST_PG=1` runs every case against the cluster above.
+
 Configuration:
 
 | variable | default |

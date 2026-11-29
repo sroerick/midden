@@ -140,9 +140,11 @@
     (depends "spec.midden.borg.store#store/durable-write"))
    (details
     (doc (|
-         The integration suite requires Postgres and prints SKIP without
-         MIDDEN_TEST_PG=1. With the isolated cluster from
-         scripts/dev.sh start-pg it proves:
+         The integration suite requires Postgres. With MIDDEN_TEST_PG unset
+         it prints SKIP and exits 0; with any spelling other than "1" it
+         fails, because a misconfigured gate must not report a vacuous
+         green. With the isolated cluster from scripts/dev.sh start-pg and
+         MIDDEN_TEST_PG=1 it proves:
 
            - register-schema is idempotent and creates a typed default
              view with metadata columns and no :personal field;

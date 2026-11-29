@@ -1,7 +1,9 @@
 (* Integration tests for the durable M1 write path. These require a live
-   Postgres; without MIDDEN_TEST_PG=1 the suite prints SKIP and exits 0 so
-   pure unit tests never need a database. scripts/dev.sh start-pg boots
-   the isolated midden cluster on :5438. *)
+   Postgres. With MIDDEN_TEST_PG unset the suite prints SKIP and exits 0
+   so pure unit tests never need a database; with MIDDEN_TEST_PG set to
+   anything but "1" the gate is misconfigured and the suite fails rather
+   than reporting a vacuous green. scripts/dev.sh start-pg boots the
+   isolated midden cluster on :5438. *)
 
 open Midden
 open Midden_store
@@ -1643,6 +1645,19 @@ let restart_child () =
   | _ -> failf "the restarted process saw multiple v3 view rows"
 
 let () =
+  (* The declared verification is "MIDDEN_TEST_PG=1 dune runtest --root=.
+     midden/store --force". Only an unset variable may skip: any other
+     spelling ("true", "TRUE", "") is a misconfigured gate that would
+     otherwise report a vacuous green. *)
+  (match Sys.getenv_opt "MIDDEN_TEST_PG" with
+  | Some value when not (String.equal value "1") ->
+      Printf.printf
+        "store-integration: FAIL MIDDEN_TEST_PG=%s is not \"1\"; set \
+         MIDDEN_TEST_PG=1 to run the durable store suite against Postgres, or \
+         leave it unset to skip\n"
+        value;
+      exit 1
+  | _ -> ());
   match
     (Sys.getenv_opt "MIDDEN_TEST_PG", Sys.getenv_opt "MIDDEN_RESTART_CHILD")
   with
