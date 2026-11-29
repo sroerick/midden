@@ -1453,6 +1453,47 @@ let run ~clock () =
   (match Store.apply_peer_window store ~peer:"peer-bad" tampered with
   | Error (Store.Corrupt _) -> ()
   | _ -> failf "tampered peer commit was accepted");
+  (* A window whose rows are internally consistent but do not continue the
+     peer namespace's stored chain is spliced, not verifiable, and must be
+     refused before any row, seq, or head lands. *)
+  let spliced_entity = "00000000-0000-4000-8000-0000000000bd" in
+  let spliced_tx = "00000000-0000-4000-8000-0000000000be" in
+  let spliced_commit =
+    {
+      Log_commits.seq = max_seq db + 1;
+      entity = spliced_entity;
+      prev = None;
+      head = None;
+      schema = None;
+      author = "peer-a";
+      actor = None;
+      reason = None;
+      tx = spliced_tx;
+      at = "2026-11-27T12:00:00Z";
+      chain =
+        Log_commits.chain_hash ~prev_chain:None ~entity:spliced_entity
+          ~prev:None ~head:None ~schema:None ~author:"peer-a" ~actor:None
+          ~reason:None ~tx:spliced_tx ~at:"2026-11-27T12:00:00Z";
+    }
+  in
+  let spliced : Store.commit_window_row =
+    {
+      commit = spliced_commit;
+      prev_chain = None;
+      schema_bytes = None;
+      doc_bytes = None;
+    }
+  in
+  (match Store.apply_peer_window store ~peer:"peer-a" [ spliced ] with
+  | Error (Store.Corrupt _) -> ()
+  | Error error ->
+      failf "a spliced peer window failed with %s" (Store.string_of_error error)
+  | Ok _ -> failf "a spliced peer window was accepted");
+  check "a spliced peer window landed a head"
+    (expect_ok "get_in spliced"
+       (Store.get_in store ~namespace:"ns/peer-a" ~entity:spliced_entity)
+    = None);
+
   (* Local log chain must remain completely intact after peer sync! *)
   check_global_log "after peer sync" db;
 

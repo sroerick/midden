@@ -2094,6 +2094,7 @@ let apply_peer_window pool ~peer ?(blobs = []) rows =
                  ($1, $2, $3) ON CONFLICT (hash) DO NOTHING")
             blobs;
           let applied = ref 0 in
+          let previous_chain = ref (last_chain connection ~namespace) in
           List.iter
             (fun (r : commit_window_row) ->
               let c = r.commit in
@@ -2105,6 +2106,18 @@ let apply_peer_window pool ~peer ?(blobs = []) rows =
                    chain = $2"
               in
               if exists = [] then begin
+                (* A verifiable window continues the peer namespace's stored
+                   chain: the row's prev_chain is the last chain this
+                   namespace holds. An internally consistent row that is
+                   spliced onto a different prefix is refused before any
+                   row, seq, or head lands. *)
+                if r.prev_chain <> !previous_chain then
+                  fail
+                    (Corrupt
+                       (Printf.sprintf
+                          "peer %s commit seq %d does not extend the stored \
+                           chain"
+                          peer c.seq));
                 (match (c.schema, r.schema_bytes) with
                 | Some s, Some b ->
                     (* Store peer-replicated schema bytes as kind='blob' and do
@@ -2156,6 +2169,7 @@ let apply_peer_window pool ~peer ?(blobs = []) rows =
                    seq) VALUES ($1, $2::uuid, $3, $4, $5) ON CONFLICT \
                    (namespace, entity) DO UPDATE SET head = EXCLUDED.head, \
                    schema = EXCLUDED.schema, seq = EXCLUDED.seq";
+                previous_chain := Some c.chain;
                 incr applied
               end)
             rows;
