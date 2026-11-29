@@ -735,6 +735,29 @@ let run ~clock () =
        (Store.get store ~entity:entity_tx_g)
     = None);
 
+  (* put is tx with a single write: the same rollback covers it, so a
+     default-view failure leaves no value, no commit, no head, and no seq. *)
+  let entity_view_fail = "00000000-0000-4000-8000-00000000000d" in
+  let before_view_fail = store_counts db in
+  (match
+     Store.put store ~entity:entity_view_fail ~prev:None ~schema:schema.hash
+       ~author:"tx-author" (document ~lane:"not-a-uuid" ())
+   with
+  | Error (Store.Postgres _) -> ()
+  | Error error ->
+      failf "a projection-failing put failed with %s"
+        (Store.string_of_error error)
+  | Ok _ -> failf "a projection-failing put was accepted");
+  check "a projection-failing put changed the stored counts"
+    (store_counts db = before_view_fail);
+  check "a projection-failing put wrote a value, commit, or head"
+    (expect_ok "read the view-failing entity"
+       (Store.get store ~entity:entity_view_fail)
+    = None
+    && expect_ok "read the view-failing head"
+         (Store.head store ~entity:entity_view_fail)
+       = None);
+
   (* A cross-schema update refuses the group too. *)
   (match
      Store.tx store ~author:"tx-author"
