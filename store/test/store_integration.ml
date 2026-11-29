@@ -1299,6 +1299,14 @@ let run ~clock () =
   (match expect_ok "get kitchen with omitted optional" (Store.get store ~entity:entity_opt) with
   | Some s -> check "omitted optional did not round-trip" (s.document = kitchen_no_notes)
   | None -> failf "kitchen optional row disappeared");
+  (* Replaying live heads through the same projection code keeps canonical
+     absence as SQL NULL rather than inventing an empty value. *)
+  let kitchen_with_absence = kitchen_rows db in
+  Db.q_unit db "DELETE FROM kitchen";
+  expect_ok "rebuild kitchen with omitted optional"
+    (Store.rebuild_default_view store ~schema:kitchen.hash);
+  check "replaying the default view lost canonical optional absence"
+    (kitchen_rows db = kitchen_with_absence);
 
   (* 3. Durable Midden.Declarative projections (row-level + grouped aggregate + delete retraction). *)
   let card_open_form =

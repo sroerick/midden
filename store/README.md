@@ -72,9 +72,11 @@ PostgreSQL 13 and later.
   `midden_internal_build_<hash-of-name>` and
   `midden_internal_previous_<hash-of-name>`. The replaced table is dropped
   by the next swap. Join views over it are not recreated yet.
-- `:optional` fields must still be present in a document; the book does not
-  yet define an absent-field or SQL-NULL document spelling.
+- An absent `:optional` field is canonical; it is stored as absent and
+  projects as SQL `NULL`. `:list :ref` and `:any` are deferred to a later
+  leaf.
 - `:int` is PostgreSQL `bigint`, so document values must fit `int64`.
-- Projection execution beyond default views, declarative forms, join
-  views, subscriptions, tombstone writes, backup/restore, encryption, and
-  crypto-shredding are not part of this slice.
+- Join views, backups/restore, personal-field encryption, and
+  crypto-shredding are not part of this slice; the blob CAS, tombstones,
+  durable declarative projections, subscription cursors with `NOTIFY`,
+  and the `local` / `ns/<peer>` namespaces are.
