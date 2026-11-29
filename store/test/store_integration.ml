@@ -1481,15 +1481,25 @@ let run ~clock () =
 
   (* 6. Peer sync: commits_window with LAG(chain) + apply_peer_window under ns/<peer>. *)
   (* A verifiable window is one namespace's contiguous log: LAG(chain) is
-     taken over every stored commit, so a schema-filtered window carries
-     predecessor chains the peer namespace itself cannot reproduce and is
-     refused as Corrupt instead of being spliced in. Peer replication
-     therefore replicates the whole namespace. *)
+     partitioned by namespace, so every row carries the predecessor chain
+     of its own namespace instead of the chain of whatever commit happens
+     to precede it in the other namespace, which apply_peer_window would
+     refuse as Corrupt. *)
   let win =
     expect_ok "commits_window local"
       (Store.commits_window store ~after_seq:0 ~limit:50 ())
   in
   check "commits_window returned empty" (List.length win > 0);
+  (* A verifiable window carries the namespace's own predecessor chain for
+     every row, so consecutive rows must link up inside the namespace. *)
+  let rec check_window_chains = function
+    | (a : Store.commit_window_row) :: (b :: _ as rest) ->
+        check "commits_window prev_chain does not follow the namespace chain"
+          (b.prev_chain = Some a.commit.chain);
+        check_window_chains rest
+    | _ -> ()
+  in
+  check_window_chains win;
   let applied =
     expect_ok "apply_peer_window"
       (Store.apply_peer_window store ~peer:"peer-a"

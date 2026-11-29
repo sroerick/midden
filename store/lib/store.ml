@@ -2047,7 +2047,8 @@ let commits_window pool ?(namespace = local_ns) ?(schemas = []) ~after_seq
                   to_char(c.at AT TIME ZONE 'UTC', \
                           'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at_str, \
                   c.chain, \
-                  LAG(c.chain) OVER (ORDER BY c.seq) AS prev_chain, \
+                  LAG(c.chain) OVER (PARTITION BY c.namespace \
+                                     ORDER BY c.seq) AS prev_chain, \
                   sv.name AS schema_name, \
                   vs.bytes AS schema_bytes, \
                   vd.bytes AS doc_bytes \
