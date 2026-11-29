@@ -428,6 +428,18 @@ let create_default_view connection (schema : Schema.schema) hash =
   create_default_table connection ~table:schema.name ~schema ~hash;
   hash
 
+(* The default view is a derived index, so registration may have to repair
+   it: a table dropped between two identical registrations is recreated and
+   replayed from the live heads rather than silently left missing. *)
+let default_view_exists connection name =
+  match
+    Db.q_conn ~params:[ V.of_string name ] connection
+      "SELECT 1 FROM pg_tables WHERE schemaname = current_schema() AND \
+       tablename = $1"
+  with
+  | [] -> false
+  | _ -> true
+
 let param_of_atom atom_type value =
   match (atom_type, value) with
   | (Schema.String | Schema.Time), Csexp.Atom atom -> V.of_string atom
@@ -1298,6 +1310,11 @@ let register_schema pool form =
                 connection
                 "INSERT INTO midden_schema_versions (name, version, hash) \
                  VALUES ($1, $2, $3) ON CONFLICT (name, version) DO NOTHING";
+              if not (default_view_exists connection schema.Schema.name) then begin
+                let schemas = load_schemas connection in
+                ignore (create_default_view connection schema hash);
+                replay_into connection ~table:schema.Schema.name ~schema schemas
+              end;
               { name = schema.Schema.name; version = schema.Schema.version; hash }
           | Some (registered_hash, registered_version) ->
               let registered = schema_of_hash_conn connection registered_hash in
