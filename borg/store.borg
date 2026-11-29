@@ -35,8 +35,9 @@
          midden_values plus midden_commits are the write truth. heads is
          the derived per-entity index. schema_refs is the derived
          name-to-latest-schema index. Both can be rebuilt from truth;
-         rebuild_heads is implemented and gated here, and default views
-         are replayed from live heads through the same projection code.
+         rebuild_heads and rebuild_schema_refs are implemented and gated
+         here, and default views are replayed from live heads through the
+         same projection code.
 
          WRITE PATH. register-schema parses the schema form, stores its
          canonical bytes under its hash, records the name, and creates
@@ -164,7 +165,9 @@
            - a second pool and a second OS process read the exact final
              seq, author, schema, commit count, newest-first history, and
              the swapped default-view row;
-           - deleting heads and rebuilding from commits reproduces them;
+           - deleting heads and rebuilding from commits reproduces them,
+             and deleting the name-to-latest schema index and rebuilding
+             it from the stored versions reproduces it;
            - deleting default views for two schemas and replaying live
              heads reproduces their values and metadata;
            - two concurrent writers produce exactly one winner and one

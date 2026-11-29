@@ -548,6 +548,16 @@ let run ~clock () =
   let after = expect_ok "heads after rebuild" (Store.heads store) in
   check "rebuilding heads did not reproduce the index" (before = after);
 
+  (* F2: schema_refs is derived too, so it can be dropped and rebuilt from
+     the stored versions alone. *)
+  let card_ref_before = schema_ref_version db "card" in
+  Db.q_unit db "DELETE FROM midden_schema_refs";
+  check "the schema_refs delete did not take effect"
+    (schema_ref_version db "card" = None);
+  expect_ok "rebuild schema refs" (Store.rebuild_schema_refs store);
+  check "rebuilding schema_refs did not reproduce the index"
+    (schema_ref_version db "card" = card_ref_before);
+
   (* Concurrent writers: exactly one wins and one gets the current head. *)
   let current = expect_ok "read the head for concurrency" (Store.head store ~entity) in
   let prev =

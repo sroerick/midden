@@ -53,6 +53,8 @@ PostgreSQL 13 and later.
 - `Store.heads` and `Store.head` expose the derived head index.
 - `Store.rebuild_heads` deletes the head rows and recomputes them from
   commits.
+- `Store.rebuild_schema_refs` deletes the name-to-latest-schema rows and
+  recomputes them from the stored schema versions.
 - `Store.rebuild_default_view` deletes and replays the default view for the
   schema named by the given hash, always at the currently registered
   version.

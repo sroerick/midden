@@ -1886,6 +1886,16 @@ let rebuild_heads pool =
              schema, seq FROM midden_commits ORDER BY namespace, entity, \
              seq DESC"))
 
+let rebuild_schema_refs pool =
+  run (fun () ->
+      Db.with_tx pool (fun connection ->
+          advisory_lock connection;
+          Db.q_conn_unit connection "DELETE FROM midden_schema_refs";
+          Db.q_conn_unit connection
+            "INSERT INTO midden_schema_refs (name, hash, version) \
+             SELECT DISTINCT ON (name) name, hash, version FROM \
+             midden_schema_versions ORDER BY name, version DESC"))
+
 (* -- durable subscriptions ------------------------------------------- *)
 
 type subscription_event = {
