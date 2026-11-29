@@ -1445,9 +1445,14 @@ let run ~clock () =
     (expect_ok "poll empty" (Store.poll store ~name:"card-watcher" ()) = []);
 
   (* 6. Peer sync: commits_window with LAG(chain) + apply_peer_window under ns/<peer>. *)
+  (* A verifiable window is one namespace's contiguous log: LAG(chain) is
+     taken over every stored commit, so a schema-filtered window carries
+     predecessor chains the peer namespace itself cannot reproduce and is
+     refused as Corrupt instead of being spliced in. Peer replication
+     therefore replicates the whole namespace. *)
   let win =
-    expect_ok "commits_window card"
-      (Store.commits_window store ~schemas:[ "card" ] ~after_seq:0 ~limit:50 ())
+    expect_ok "commits_window local"
+      (Store.commits_window store ~after_seq:0 ~limit:50 ())
   in
   check "commits_window returned empty" (List.length win > 0);
   let applied =
