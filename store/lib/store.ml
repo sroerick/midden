@@ -1869,8 +1869,12 @@ let rebuild_default_view pool ~schema =
       Db.with_tx pool (fun connection ->
           advisory_lock connection;
           let requested = schema_of_hash_conn connection schema in
-          let _, target = registered_schema connection requested.Schema.name in
+          let hash, target = registered_schema connection requested.Schema.name in
           let schemas = load_schemas connection in
+          (* The default view is derived, so a rebuild recreates it when it is
+             missing instead of raising on the replay. *)
+          if not (default_view_exists connection target.Schema.name) then
+            ignore (create_default_view connection target hash);
           Db.q_conn_unit connection
             (Printf.sprintf "DELETE FROM %s" (quote_identifier target.Schema.name));
           replay_into connection ~table:target.Schema.name ~schema:target schemas))

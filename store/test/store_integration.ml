@@ -495,6 +495,13 @@ let run ~clock () =
   expect_ok "rebuild the kitchen view"
     (Store.rebuild_default_view store ~schema:kitchen.hash);
   check "rebuilding kitchen did not reproduce it" (kitchen_rows db = kitchen_before);
+  (* The default view is a derived index, so a rebuild recreates a view
+     table that was dropped outright instead of failing to replay into it. *)
+  Db.q_unit db "DROP TABLE kitchen";
+  expect_ok "rebuild a dropped kitchen view"
+    (Store.rebuild_default_view store ~schema:kitchen.hash);
+  check "rebuilding a dropped view did not recreate it"
+    (kitchen_rows db = kitchen_before);
 
   (* Refused writes leave no commit, consume no seq, and add no value. *)
   let refused label expected counts_before result =
