@@ -651,6 +651,22 @@ let run ~clock () =
   | None -> failf "tx b is missing");
   check_global_log "after the two-entity tx" db;
 
+  (* tx is restart-safe like put: a second pool, standing in for another
+     process, resolves both receipts of the group to one stored tx UUID
+     and one timestamp out of the log alone. *)
+  (match
+     ( expect_ok "restarted history of tx a"
+         (Store.history restarted ~entity:entity_tx_a),
+       expect_ok "restarted history of tx b"
+         (Store.history restarted ~entity:entity_tx_b) )
+   with
+  | [ a_commit ], [ b_commit ] ->
+      check "a restarted pool lost the tx UUID" (a_commit.tx = b_commit.tx);
+      check "a restarted pool lost the tx timestamp" (a_commit.at = b_commit.at)
+  | a_commits, b_commits ->
+      failf "a restarted pool saw %d and %d tx commits"
+        (List.length a_commits) (List.length b_commits));
+
   let head_a =
     match expect_ok "read tx a head" (Store.head store ~entity:entity_tx_a) with
     | Some head -> head.head

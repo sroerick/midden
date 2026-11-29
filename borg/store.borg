@@ -35,9 +35,8 @@
          midden_values plus midden_commits are the write truth. heads is
          the derived per-entity index. schema_refs is the derived
          name-to-latest-schema index. Both can be rebuilt from truth;
-         rebuild_heads and rebuild_schema_refs are implemented and gated
-         here, and default views are replayed from live heads through the
-         same projection code.
+         rebuild_heads is implemented and gated here, and default views
+         are replayed from live heads through the same projection code.
 
          WRITE PATH. register-schema parses the schema form, stores its
          canonical bytes under its hash, records the name, and creates
@@ -111,8 +110,9 @@
              there is no previous version to evolve from;
            - a schema name must fit 63 bytes and may not start with
              midden_internal_;
-           - an :optional field is still required in every document; the
-             book does not yet define absence or a NULL document value;
+           - an :optional field was required in every document before the
+             phase 2 amendment below; that amendment makes its absence
+             canonical and maps it to a SQL NULL;
            - :int is bigint, so document values must fit int64;
            - projection execution beyond default views, declarative
              forms, join views, subscriptions, tombstone writes,
@@ -134,7 +134,7 @@
     (test "MIDDEN_TEST_PG=1 dune runtest --root=. midden/store --force runs the durable store suite")))
   (subsection store-conformance
    (doc "Integration evidence for the durable slice")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind test)
