@@ -598,9 +598,6 @@ type projection_info = {
 let is_aggregate_projection (proj : Declarative.t) =
   proj.group <> [] || proj.aggregates <> []
 
-let is_personal_field (field : Schema.field) =
-  List.mem Schema.Personal field.modifiers
-
 let is_optional_field (field : Schema.field) =
   List.mem Schema.Optional field.modifiers
 
@@ -620,12 +617,14 @@ let sql_type_of_source (schema : Schema.schema) source =
             (Bad_projection
                (Printf.sprintf "field %S does not exist in schema %s v%d" name
                   schema.name schema.version))
-      | Some f ->
-          if is_personal_field f then
-            fail
-              (Bad_projection
-                 (Printf.sprintf "field %S is :personal and cannot be projected"
-                    name));
+      | Some _ ->
+          (match Personal.projectable schema name with
+          | Error (Personal.Personal_field personal) ->
+              fail
+                (Bad_projection
+                   (Printf.sprintf "field %S is :personal and cannot be projected"
+                      personal))
+          | Ok () -> ());
           let plan = column_plan schema in
           match
             List.find_opt (fun (c : Default_views.column) -> c.name = name) plan
@@ -741,10 +740,12 @@ let validate_projection_spec connection schemas (proj : Declarative.t) =
                  (Printf.sprintf "group field %S does not exist in %s v%d" g
                     target.name target.version))
         | Some f ->
-            if is_personal_field f then
-              fail
-                (Bad_projection
-                   (Printf.sprintf "group field %S is :personal" g));
+            (match Personal.projectable target g with
+            | Error (Personal.Personal_field personal) ->
+                fail
+                  (Bad_projection
+                     (Printf.sprintf "group field %S is :personal" personal))
+            | Ok () -> ());
             if is_optional_field f then
               fail
                 (Bad_projection
@@ -755,12 +756,14 @@ let validate_projection_spec connection schemas (proj : Declarative.t) =
       (function
         | Declarative.Count -> ()
         | Declarative.Sum field -> (
+            (match Personal.projectable target field with
+            | Error (Personal.Personal_field personal) ->
+                fail
+                  (Bad_projection
+                     (Printf.sprintf "sum field %S is :personal" personal))
+            | Ok () -> ());
             match find_schema_field target field with
-            | Some { typ = Schema.Atom Schema.Int; modifiers; _ } ->
-                if List.mem Schema.Personal modifiers then
-                  fail
-                    (Bad_projection
-                       (Printf.sprintf "sum field %S is :personal" field))
+            | Some { typ = Schema.Atom Schema.Int; _ } -> ()
             | Some _ ->
                 fail
                   (Bad_projection
