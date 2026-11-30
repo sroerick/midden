@@ -126,12 +126,42 @@ let check_array_spelling () =
       ("seq", "bigint", false); ("author", "text", false);
       ("at", "timestamptz", false) ]
 
+let hand_built fields =
+  { Schema.name = "card"; version = 1; fields; lens = None }
+
+let plain name = { Schema.name; typ = Schema.Atom Schema.String; modifiers = [] }
+
+(* The refusal names the first clashing field in the schema's own order, not
+   the alphabetically first one: a hand-built schema keeps its written order,
+   which the schema reader would otherwise normalize. *)
+let check_first_clash_in_order () =
+  match Default_views.column_plan (hand_built [ plain "seq"; plain "author" ]) with
+  | Ok _ -> failf "two projected metadata names did not clash"
+  | Error (Default_views.Clash reported) ->
+      if reported <> "seq" then
+        failf "the first clashing field reported %S, expected %S" reported "seq";
+      let rendered = Default_views.string_of_error (Default_views.Clash "seq") in
+      if rendered = "" then failf "the clash error rendered no field name"
+
+(* The array spelling follows every atom type, not just :string. *)
+let check_array_of_bool () =
+  let value =
+    parse "the bool array schema"
+      (schema [ field "flags" ":list" [ atom ":bool" ] ])
+  in
+  expect_columns "an array of bool" (plan "the bool array schema" value)
+    [ ("flags", "boolean[]", false); ("entity", "uuid", false);
+      ("seq", "bigint", false); ("author", "text", false);
+      ("at", "timestamptz", false) ]
+
 let () =
   check_mapping ();
   check_personal_omitted_before_clash ();
   check_clash ();
   check_empty_schema ();
   check_array_spelling ();
+  check_first_clash_in_order ();
+  check_array_of_bool ();
   if !failures > 0 then begin
     Printf.printf "default-views-conformance: %d failure(s)\n" !failures;
     exit 1
