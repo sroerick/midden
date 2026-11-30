@@ -118,6 +118,12 @@ let check_literals_and_predicates () =
   in
   if lit "\"quoted\"" <> Some (Declarative.Str "quoted") then
     failf "a quoted string did not parse as Str";
+  (* A Str therefore never spells a reserved atom: the surrounding quotes are
+     the only thing that makes a literal, so a quoted "true" is the string. *)
+  if lit "\"true\"" <> Some (Declarative.Str "true") then
+    failf "a quoted true did not parse as Str";
+  if lit "\"1\"" <> Some (Declarative.Str "1") then
+    failf "a quoted integer did not parse as Str";
   if lit "true" <> Some (Declarative.Bool true) then failf "true did not parse as Bool true";
   if lit "false" <> Some (Declarative.Bool false) then failf "false did not parse as Bool false";
   if lit "null" <> Some Declarative.Null then failf "null did not parse as Null";
