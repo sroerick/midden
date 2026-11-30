@@ -7,7 +7,7 @@
   (status planned)
   (subsection durable-write
    (doc "One durable commit, one derived head, one derived default view")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -110,8 +110,9 @@
              there is no previous version to evolve from;
            - a schema name must fit 63 bytes and may not start with
              midden_internal_;
-           - an :optional field is still required in every document; the
-             book does not yet define absence or a NULL document value;
+           - an :optional field was required in every document before the
+             phase 2 amendment below; that amendment makes its absence
+             canonical and maps it to a SQL NULL;
            - :int is bigint, so document values must fit int64;
            - projection execution beyond default views, declarative
              forms, join views, subscriptions, tombstone writes,
@@ -133,16 +134,18 @@
     (test "MIDDEN_TEST_PG=1 dune runtest --root=. midden/store --force runs the durable store suite")))
   (subsection store-conformance
    (doc "Integration evidence for the durable slice")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind test)
     (depends "spec.midden.borg.store#store/durable-write"))
    (details
     (doc (|
-         The integration suite requires Postgres and prints SKIP without
-         MIDDEN_TEST_PG=1. With the isolated cluster from
-         scripts/dev.sh start-pg it proves:
+         The integration suite requires Postgres. With MIDDEN_TEST_PG unset
+         it prints SKIP and exits 0; with any spelling other than "1" it
+         fails, because a misconfigured gate must not report a vacuous
+         green. With the isolated cluster from scripts/dev.sh start-pg and
+         MIDDEN_TEST_PG=1 it proves:
 
            - register-schema is idempotent and creates a typed default
              view with metadata columns and no :personal field;
@@ -162,7 +165,9 @@
            - a second pool and a second OS process read the exact final
              seq, author, schema, commit count, newest-first history, and
              the swapped default-view row;
-           - deleting heads and rebuilding from commits reproduces them;
+           - deleting heads and rebuilding from commits reproduces them,
+             and deleting the name-to-latest schema index and rebuilding
+             it from the stored versions reproduces it;
            - deleting default views for two schemas and replaying live
              heads reproduces their values and metadata;
            - two concurrent writers produce exactly one winner and one

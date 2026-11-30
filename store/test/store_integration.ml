@@ -1,7 +1,9 @@
 (* Integration tests for the durable M1 write path. These require a live
-   Postgres; without MIDDEN_TEST_PG=1 the suite prints SKIP and exits 0 so
-   pure unit tests never need a database. scripts/dev.sh start-pg boots
-   the isolated midden cluster on :5438. *)
+   Postgres. With MIDDEN_TEST_PG unset the suite prints SKIP and exits 0
+   so pure unit tests never need a database; with MIDDEN_TEST_PG set to
+   anything but "1" the gate is misconfigured and the suite fails rather
+   than reporting a vacuous green. scripts/dev.sh start-pg boots the
+   isolated midden cluster on :5438. *)
 
 open Midden
 open Midden_store
@@ -344,6 +346,28 @@ let run ~clock () =
   let store = Store.connect ~size:2 config in
   check "Postgres ping failed" (Store.ping store = ());
 
+  (* The bootstrap creates exactly the relations the book names, and the
+     migration markers that record the storage generation. The book's
+     durable write path is a statement about these tables, so their
+     presence is checked before any write. *)
+  let book_tables =
+    Db.q db
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND \
+       tablename IN ('midden_values', 'midden_commits', 'midden_heads', \
+       'midden_schema_refs', 'midden_schema_migrations') ORDER BY tablename"
+    |> List.map (fun row -> text_of_row row 0)
+  in
+  check "the bootstrap is missing a book relation"
+    (book_tables =
+     [ "midden_commits"; "midden_heads"; "midden_schema_migrations";
+       "midden_schema_refs"; "midden_values" ]);
+  let migrations =
+    Db.q db "SELECT name FROM midden_schema_migrations ORDER BY name"
+    |> List.map (fun row -> text_of_row row 0)
+  in
+  check "the bootstrap did not record the migration markers"
+    (migrations = [ "0001-init"; "0002-phase2" ]);
+
   let schema = expect_ok "register card v1" (Store.register_schema store card_schema) in
   let parsed = expect_schema_ok "parse the card schema" (Schema.of_csexp card_schema) in
   let expected_hash = Borge_binding.schema_hash parsed in
@@ -471,6 +495,13 @@ let run ~clock () =
   expect_ok "rebuild the kitchen view"
     (Store.rebuild_default_view store ~schema:kitchen.hash);
   check "rebuilding kitchen did not reproduce it" (kitchen_rows db = kitchen_before);
+  (* The default view is a derived index, so a rebuild recreates a view
+     table that was dropped outright instead of failing to replay into it. *)
+  Db.q_unit db "DROP TABLE kitchen";
+  expect_ok "rebuild a dropped kitchen view"
+    (Store.rebuild_default_view store ~schema:kitchen.hash);
+  check "rebuilding a dropped view did not recreate it"
+    (kitchen_rows db = kitchen_before);
 
   (* Refused writes leave no commit, consume no seq, and add no value. *)
   let refused label expected counts_before result =
@@ -523,6 +554,16 @@ let run ~clock () =
   expect_ok "rebuild heads" (Store.rebuild_heads store);
   let after = expect_ok "heads after rebuild" (Store.heads store) in
   check "rebuilding heads did not reproduce the index" (before = after);
+
+  (* F2: schema_refs is derived too, so it can be dropped and rebuilt from
+     the stored versions alone. *)
+  let card_ref_before = schema_ref_version db "card" in
+  Db.q_unit db "DELETE FROM midden_schema_refs";
+  check "the schema_refs delete did not take effect"
+    (schema_ref_version db "card" = None);
+  expect_ok "rebuild schema refs" (Store.rebuild_schema_refs store);
+  check "rebuilding schema_refs did not reproduce the index"
+    (schema_ref_version db "card" = card_ref_before);
 
   (* Concurrent writers: exactly one wins and one gets the current head. *)
   let current = expect_ok "read the head for concurrency" (Store.head store ~entity) in
@@ -609,6 +650,22 @@ let run ~clock () =
       check "tx b did not land" (stored.document = document ~title:"tx b" ())
   | None -> failf "tx b is missing");
   check_global_log "after the two-entity tx" db;
+
+  (* tx is restart-safe like put: a second pool, standing in for another
+     process, resolves both receipts of the group to one stored tx UUID
+     and one timestamp out of the log alone. *)
+  (match
+     ( expect_ok "restarted history of tx a"
+         (Store.history restarted ~entity:entity_tx_a),
+       expect_ok "restarted history of tx b"
+         (Store.history restarted ~entity:entity_tx_b) )
+   with
+  | [ a_commit ], [ b_commit ] ->
+      check "a restarted pool lost the tx UUID" (a_commit.tx = b_commit.tx);
+      check "a restarted pool lost the tx timestamp" (a_commit.at = b_commit.at)
+  | a_commits, b_commits ->
+      failf "a restarted pool saw %d and %d tx commits"
+        (List.length a_commits) (List.length b_commits));
 
   let head_a =
     match expect_ok "read tx a head" (Store.head store ~entity:entity_tx_a) with
@@ -710,6 +767,29 @@ let run ~clock () =
     (expect_ok "read tx g after rollback"
        (Store.get store ~entity:entity_tx_g)
     = None);
+
+  (* put is tx with a single write: the same rollback covers it, so a
+     default-view failure leaves no value, no commit, no head, and no seq. *)
+  let entity_view_fail = "00000000-0000-4000-8000-00000000000d" in
+  let before_view_fail = store_counts db in
+  (match
+     Store.put store ~entity:entity_view_fail ~prev:None ~schema:schema.hash
+       ~author:"tx-author" (document ~lane:"not-a-uuid" ())
+   with
+  | Error (Store.Postgres _) -> ()
+  | Error error ->
+      failf "a projection-failing put failed with %s"
+        (Store.string_of_error error)
+  | Ok _ -> failf "a projection-failing put was accepted");
+  check "a projection-failing put changed the stored counts"
+    (store_counts db = before_view_fail);
+  check "a projection-failing put wrote a value, commit, or head"
+    (expect_ok "read the view-failing entity"
+       (Store.get store ~entity:entity_view_fail)
+    = None
+    && expect_ok "read the view-failing head"
+         (Store.head store ~entity:entity_view_fail)
+       = None);
 
   (* A cross-schema update refuses the group too. *)
   (match
@@ -1299,6 +1379,14 @@ let run ~clock () =
   (match expect_ok "get kitchen with omitted optional" (Store.get store ~entity:entity_opt) with
   | Some s -> check "omitted optional did not round-trip" (s.document = kitchen_no_notes)
   | None -> failf "kitchen optional row disappeared");
+  (* Replaying live heads through the same projection code keeps canonical
+     absence as SQL NULL rather than inventing an empty value. *)
+  let kitchen_with_absence = kitchen_rows db in
+  Db.q_unit db "DELETE FROM kitchen";
+  expect_ok "rebuild kitchen with omitted optional"
+    (Store.rebuild_default_view store ~schema:kitchen.hash);
+  check "replaying the default view lost canonical optional absence"
+    (kitchen_rows db = kitchen_with_absence);
 
   (* 3. Durable Midden.Declarative projections (row-level + grouped aggregate + delete retraction). *)
   let card_open_form =
@@ -1415,11 +1503,26 @@ let run ~clock () =
     (expect_ok "poll empty" (Store.poll store ~name:"card-watcher" ()) = []);
 
   (* 6. Peer sync: commits_window with LAG(chain) + apply_peer_window under ns/<peer>. *)
+  (* A verifiable window is one namespace's contiguous log: LAG(chain) is
+     partitioned by namespace, so every row carries the predecessor chain
+     of its own namespace instead of the chain of whatever commit happens
+     to precede it in the other namespace, which apply_peer_window would
+     refuse as Corrupt. *)
   let win =
-    expect_ok "commits_window card"
-      (Store.commits_window store ~schemas:[ "card" ] ~after_seq:0 ~limit:50 ())
+    expect_ok "commits_window local"
+      (Store.commits_window store ~after_seq:0 ~limit:50 ())
   in
   check "commits_window returned empty" (List.length win > 0);
+  (* A verifiable window carries the namespace's own predecessor chain for
+     every row, so consecutive rows must link up inside the namespace. *)
+  let rec check_window_chains = function
+    | (a : Store.commit_window_row) :: (b :: _ as rest) ->
+        check "commits_window prev_chain does not follow the namespace chain"
+          (b.prev_chain = Some a.commit.chain);
+        check_window_chains rest
+    | _ -> ()
+  in
+  check_window_chains win;
   let applied =
     expect_ok "apply_peer_window"
       (Store.apply_peer_window store ~peer:"peer-a"
@@ -1445,6 +1548,47 @@ let run ~clock () =
   (match Store.apply_peer_window store ~peer:"peer-bad" tampered with
   | Error (Store.Corrupt _) -> ()
   | _ -> failf "tampered peer commit was accepted");
+  (* A window whose rows are internally consistent but do not continue the
+     peer namespace's stored chain is spliced, not verifiable, and must be
+     refused before any row, seq, or head lands. *)
+  let spliced_entity = "00000000-0000-4000-8000-0000000000bd" in
+  let spliced_tx = "00000000-0000-4000-8000-0000000000be" in
+  let spliced_commit =
+    {
+      Log_commits.seq = max_seq db + 1;
+      entity = spliced_entity;
+      prev = None;
+      head = None;
+      schema = None;
+      author = "peer-a";
+      actor = None;
+      reason = None;
+      tx = spliced_tx;
+      at = "2026-11-27T12:00:00Z";
+      chain =
+        Log_commits.chain_hash ~prev_chain:None ~entity:spliced_entity
+          ~prev:None ~head:None ~schema:None ~author:"peer-a" ~actor:None
+          ~reason:None ~tx:spliced_tx ~at:"2026-11-27T12:00:00Z";
+    }
+  in
+  let spliced : Store.commit_window_row =
+    {
+      commit = spliced_commit;
+      prev_chain = None;
+      schema_bytes = None;
+      doc_bytes = None;
+    }
+  in
+  (match Store.apply_peer_window store ~peer:"peer-a" [ spliced ] with
+  | Error (Store.Corrupt _) -> ()
+  | Error error ->
+      failf "a spliced peer window failed with %s" (Store.string_of_error error)
+  | Ok _ -> failf "a spliced peer window was accepted");
+  check "a spliced peer window landed a head"
+    (expect_ok "get_in spliced"
+       (Store.get_in store ~namespace:"ns/peer-a" ~entity:spliced_entity)
+    = None);
+
   (* Local log chain must remain completely intact after peer sync! *)
   check_global_log "after peer sync" db;
 
@@ -1567,6 +1711,19 @@ let restart_child () =
   | _ -> failf "the restarted process saw multiple v3 view rows"
 
 let () =
+  (* The declared verification is "MIDDEN_TEST_PG=1 dune runtest --root=.
+     midden/store --force". Only an unset variable may skip: any other
+     spelling ("true", "TRUE", "") is a misconfigured gate that would
+     otherwise report a vacuous green. *)
+  (match Sys.getenv_opt "MIDDEN_TEST_PG" with
+  | Some value when not (String.equal value "1") ->
+      Printf.printf
+        "store-integration: FAIL MIDDEN_TEST_PG=%s is not \"1\"; set \
+         MIDDEN_TEST_PG=1 to run the durable store suite against Postgres, or \
+         leave it unset to skip\n"
+        value;
+      exit 1
+  | _ -> ());
   match
     (Sys.getenv_opt "MIDDEN_TEST_PG", Sys.getenv_opt "MIDDEN_RESTART_CHILD")
   with

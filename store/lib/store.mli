@@ -126,6 +126,10 @@ val rebuild_default_view : t -> schema:string -> (unit, error) result
 
 val rebuild_heads : t -> (unit, error) result
 
+(* [midden_schema_refs] is the derived name-to-latest-schema index; it can
+   be recomputed from the stored versions alone. *)
+val rebuild_schema_refs : t -> (unit, error) result
+
 (* Durable declarative projections (Midden.Declarative). *)
 type projection_info = {
   name : string;

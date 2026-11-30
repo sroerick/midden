@@ -428,6 +428,18 @@ let create_default_view connection (schema : Schema.schema) hash =
   create_default_table connection ~table:schema.name ~schema ~hash;
   hash
 
+(* The default view is a derived index, so registration may have to repair
+   it: a table dropped between two identical registrations is recreated and
+   replayed from the live heads rather than silently left missing. *)
+let default_view_exists connection name =
+  match
+    Db.q_conn ~params:[ V.of_string name ] connection
+      "SELECT 1 FROM pg_tables WHERE schemaname = current_schema() AND \
+       tablename = $1"
+  with
+  | [] -> false
+  | _ -> true
+
 let param_of_atom atom_type value =
   match (atom_type, value) with
   | (Schema.String | Schema.Time), Csexp.Atom atom -> V.of_string atom
@@ -1298,6 +1310,11 @@ let register_schema pool form =
                 connection
                 "INSERT INTO midden_schema_versions (name, version, hash) \
                  VALUES ($1, $2, $3) ON CONFLICT (name, version) DO NOTHING";
+              if not (default_view_exists connection schema.Schema.name) then begin
+                let schemas = load_schemas connection in
+                ignore (create_default_view connection schema hash);
+                replay_into connection ~table:schema.Schema.name ~schema schemas
+              end;
               { name = schema.Schema.name; version = schema.Schema.version; hash }
           | Some (registered_hash, registered_version) ->
               let registered = schema_of_hash_conn connection registered_hash in
@@ -1852,8 +1869,12 @@ let rebuild_default_view pool ~schema =
       Db.with_tx pool (fun connection ->
           advisory_lock connection;
           let requested = schema_of_hash_conn connection schema in
-          let _, target = registered_schema connection requested.Schema.name in
+          let hash, target = registered_schema connection requested.Schema.name in
           let schemas = load_schemas connection in
+          (* The default view is derived, so a rebuild recreates it when it is
+             missing instead of raising on the replay. *)
+          if not (default_view_exists connection target.Schema.name) then
+            ignore (create_default_view connection target hash);
           Db.q_conn_unit connection
             (Printf.sprintf "DELETE FROM %s" (quote_identifier target.Schema.name));
           replay_into connection ~table:target.Schema.name ~schema:target schemas))
@@ -1868,6 +1889,16 @@ let rebuild_heads pool =
              SELECT DISTINCT ON (namespace, entity) namespace, entity, head, \
              schema, seq FROM midden_commits ORDER BY namespace, entity, \
              seq DESC"))
+
+let rebuild_schema_refs pool =
+  run (fun () ->
+      Db.with_tx pool (fun connection ->
+          advisory_lock connection;
+          Db.q_conn_unit connection "DELETE FROM midden_schema_refs";
+          Db.q_conn_unit connection
+            "INSERT INTO midden_schema_refs (name, hash, version) \
+             SELECT DISTINCT ON (name) name, hash, version FROM \
+             midden_schema_versions ORDER BY name, version DESC"))
 
 (* -- durable subscriptions ------------------------------------------- *)
 
@@ -2020,7 +2051,8 @@ let commits_window pool ?(namespace = local_ns) ?(schemas = []) ~after_seq
                   to_char(c.at AT TIME ZONE 'UTC', \
                           'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at_str, \
                   c.chain, \
-                  LAG(c.chain) OVER (ORDER BY c.seq) AS prev_chain, \
+                  LAG(c.chain) OVER (PARTITION BY c.namespace \
+                                     ORDER BY c.seq) AS prev_chain, \
                   sv.name AS schema_name, \
                   vs.bytes AS schema_bytes, \
                   vd.bytes AS doc_bytes \
@@ -2094,6 +2126,7 @@ let apply_peer_window pool ~peer ?(blobs = []) rows =
                  ($1, $2, $3) ON CONFLICT (hash) DO NOTHING")
             blobs;
           let applied = ref 0 in
+          let previous_chain = ref (last_chain connection ~namespace) in
           List.iter
             (fun (r : commit_window_row) ->
               let c = r.commit in
@@ -2105,6 +2138,18 @@ let apply_peer_window pool ~peer ?(blobs = []) rows =
                    chain = $2"
               in
               if exists = [] then begin
+                (* A verifiable window continues the peer namespace's stored
+                   chain: the row's prev_chain is the last chain this
+                   namespace holds. An internally consistent row that is
+                   spliced onto a different prefix is refused before any
+                   row, seq, or head lands. *)
+                if r.prev_chain <> !previous_chain then
+                  fail
+                    (Corrupt
+                       (Printf.sprintf
+                          "peer %s commit seq %d does not extend the stored \
+                           chain"
+                          peer c.seq));
                 (match (c.schema, r.schema_bytes) with
                 | Some s, Some b ->
                     (* Store peer-replicated schema bytes as kind='blob' and do
@@ -2156,6 +2201,7 @@ let apply_peer_window pool ~peer ?(blobs = []) rows =
                    seq) VALUES ($1, $2::uuid, $3, $4, $5) ON CONFLICT \
                    (namespace, entity) DO UPDATE SET head = EXCLUDED.head, \
                    schema = EXCLUDED.schema, seq = EXCLUDED.seq";
+                previous_chain := Some c.chain;
                 incr applied
               end)
             rows;
