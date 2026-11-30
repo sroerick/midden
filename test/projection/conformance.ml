@@ -141,6 +141,37 @@ let check_duplicate_cell_uses_first () =
   expect_row "the duplicate cell" (Projection.get table "k")
     [ ("n", Projection.Int 2); ("n", Projection.Int 10) ]
 
+(* The row exists but the named column holds something other than an int:
+   that is Type_mismatch, not Missing_row. *)
+let check_non_int_columns () =
+  let table =
+    expect_ok "the boolean row"
+      (Projection.apply Projection.empty
+         [ upsert "k" [ ("flag", Projection.Bool true) ] ])
+  in
+  expect_error "adding to a bool column" "Type_mismatch"
+    (Projection.apply table
+       [ Projection.Add { key = "k"; column = "flag"; delta = 1 } ])
+
+(* Operations take effect left to right: a later upsert sees the earlier
+   delete, and an adjust after a delete in the same sequence fails. *)
+let check_operations_apply_in_order () =
+  let table =
+    expect_ok "the ordered row"
+      (Projection.apply Projection.empty
+         [ upsert "k" [ ("n", Projection.Int 1) ] ])
+  in
+  let table =
+    expect_ok "delete then upsert"
+      (Projection.apply table
+         [ delete "k"; upsert "k" [ ("n", Projection.Int 2) ] ])
+  in
+  expect_row "the reinserted row" (Projection.get table "k")
+    [ ("n", Projection.Int 2) ];
+  expect_error "an adjust after the delete" "Missing_row"
+    (Projection.apply table
+       [ delete "k"; Projection.Add { key = "k"; column = "n"; delta = 1 } ])
+
 let check_failure_sequence () =
   let table =
     expect_ok "the starting row"
@@ -172,6 +203,8 @@ let () =
   check_arithmetic ();
   check_overflow_wraps ();
   check_duplicate_cell_uses_first ();
+  check_non_int_columns ();
+  check_operations_apply_in_order ();
   check_failure_sequence ();
   if !failures > 0 then begin
     Printf.printf "projection-conformance: %d failure(s)\n" !failures;
