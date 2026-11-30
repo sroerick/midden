@@ -15,8 +15,8 @@
    rebuild to a seq is the store's operation, not this module's. *)
 
 let replay_through commits ~at_most =
-  List.stable_sort (fun (a, _) (b, _) -> Int.compare a b) commits
-  |> List.filter (fun (seq, _) -> seq <= at_most)
+  List.filter (fun (seq, _) -> seq <= at_most) commits
+  |> List.stable_sort (fun (a, _) (b, _) -> Int.compare a b)
 
 let latest commits ~at_most =
   let rec last acc = function
