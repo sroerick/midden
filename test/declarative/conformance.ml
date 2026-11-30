@@ -209,6 +209,40 @@ let check_hash () =
   if Declarative.form_hash reordered = first then
     failf "different forms hashed the same"
 
+(* [to_csexp] writes a clause only when it carries something: a form with a
+   group and a where and nothing else renders back byte-identical, without
+   empty columns, index or aggregate clauses appended. *)
+let check_omitted_clauses () =
+  let sparse =
+    projection
+      [ form [ atom "group"; atom "lane"; atom "priority" ];
+        form [ atom "where"; form [ atom "="; atom "lane"; atom "\"quoted\"" ] ] ]
+  in
+  let parsed = parse "the sparse form" sparse in
+  let rendered = Declarative.to_csexp parsed in
+  if rendered <> sparse then
+    failf "a sparse form rendered %s, expected %s" (Csexp.encode rendered)
+      (Csexp.encode sparse);
+  (* A Str literal is always spelled with its surrounding quotes, so the
+     literal round-trips through the canonical rendering. *)
+  match parsed.Declarative.where with
+  | Some (Declarative.Compare ("lane", Declarative.Eq, Declarative.Str "quoted")) ->
+      ()
+  | _ -> failf "the quoted literal did not survive the canonical rendering"
+
+(* Order inside a clause is part of the declaration: a reordered group names
+   the same fields but is a different form, so the hashes differ. *)
+let check_group_order_moves_hash () =
+  let hash fields =
+    Declarative.form_hash
+      (parse "the group order form"
+         (projection [ form (atom "group" :: fields) ]))
+  in
+  if
+    hash [ atom "lane"; atom "priority" ]
+    = hash [ atom "priority"; atom "lane" ]
+  then failf "a reordered group hashed the same"
+
 let () =
   check_full_form ();
   check_minimal_and_version_zero ();
@@ -216,6 +250,8 @@ let () =
   check_refusals ();
   check_aggregates ();
   check_hash ();
+  check_omitted_clauses ();
+  check_group_order_moves_hash ();
   if !failures > 0 then begin
     Printf.printf "declarative-conformance: %d failure(s)\n" !failures;
     exit 1
