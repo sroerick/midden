@@ -442,6 +442,11 @@
   (subsection deletion
    (doc "Tombstones, and real excision for personal data")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/log.borg#log/deletion is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          Ordinary delete: a commit with head NULL. History stays.

@@ -66,6 +66,11 @@
   (subsection agent-surface
    (doc "Self-describing, attributed, one error shape")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/interface.borg#interface/agent-surface is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          An agent arriving cold must be able to work without reading

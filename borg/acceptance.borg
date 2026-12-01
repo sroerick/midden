@@ -8,6 +8,11 @@
   (subsection milestones
    (doc "M1 demo app, M2 tuna")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/acceptance.borg#acceptance/milestones is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          M1 CORE + DEMO. The library (log, schema, native projections,
@@ -52,6 +57,11 @@
   (subsection failures
    (doc "Pre-registered failures")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/acceptance.borg#acceptance/failures is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          F1 SECOND TRUTH. Any table that cannot be rebuilt from commits

@@ -196,6 +196,11 @@
   (subsection joins
    (doc "Projections are single-schema; joins happen at read time in Postgres")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/projections.borg#projections/joins is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          RULE: a projection reads ONE schema. It never copies a field
@@ -562,6 +567,11 @@
   (subsection evaluators
    (doc "Pluggable: tuna is the verified tier, native OCaml the trusted tier")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/projections.borg#projections/evaluators is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          The core knows an evaluator as an interface: given a program

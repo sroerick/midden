@@ -8,6 +8,11 @@
   (subsection three-levels
    (doc "Identity, attestation, verdict")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/claims.borg#claims/three-levels is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          The same split tuna's gate receipts use (observation /
@@ -40,6 +45,11 @@
   (subsection verdict-kinds
    (doc "The claims worth minting")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/claims.borg#claims/verdict-kinds is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          Each kind is a pinned, prim-free checker program. The checker's
@@ -89,6 +99,11 @@
   (subsection not-claimed
    (doc "What no claim covers")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/claims.borg#claims/not-claimed is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          - MEANING. That owner-email holds the card owner's email
@@ -108,6 +123,11 @@
   (subsection practice
    (doc "Best practice, stated as rules")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/claims.borg#claims/practice is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          R1 EVERY SCHEMA VERSION SHIPS WITH ITS WELL-FORMED CLAIM, and
@@ -152,6 +172,11 @@
   (subsection boundary
    (doc "Claims need tuna; the core does not")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section midden/borg/claims.borg#claims/boundary is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          The core stays evaluator-neutral. It stores claim paths beside
