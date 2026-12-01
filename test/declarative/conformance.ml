@@ -249,8 +249,34 @@ let check_group_order_moves_hash () =
     = hash [ atom "priority"; atom "lane" ]
   then failf "a reordered group hashed the same"
 
+(* Every comparison spelling is a written shape of its own: each parses to its
+   [cmp] and renders back byte-identical, so the predicate spelling is what
+   [form_hash] sees and no two spellings collapse onto one form. *)
+let check_comparison_spellings () =
+  let open Declarative in
+  List.iter
+    (fun (spelling, expected) ->
+      let written =
+        projection
+          [ form
+              [ atom "where";
+                form [ atom spelling; atom "priority"; atom "3" ] ] ]
+      in
+      match Declarative.of_csexp written with
+      | Error error ->
+          failf "the comparison %S was refused: %s" spelling
+            (Declarative.string_of_error error)
+      | Ok parsed ->
+          if parsed.where <> Some (Compare ("priority", expected, Int 3)) then
+            failf "the comparison %S did not parse" spelling;
+          let rendered = Declarative.to_csexp parsed in
+          if rendered <> written then
+            failf "the comparison %S did not render canonically" spelling)
+    [ ("=", Eq); ("!=", Ne); ("<", Lt); ("<=", Le); (">", Gt); (">=", Ge) ]
+
 let () =
   check_full_form ();
+  check_comparison_spellings ();
   check_minimal_and_version_zero ();
   check_literals_and_predicates ();
   check_refusals ();
