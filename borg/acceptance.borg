@@ -94,4 +94,23 @@
    )
   )
  )
+
+ (section readme
+  (doc "Public midden/README.md documenting Midden's purpose, architecture, commands, and verification.")
+  (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "midden/README.md exists, is non-empty, accurately documents Midden schemas/log/projections/store, quickstart with midden/scripts/dev.sh and midden/scripts/verify.sh, passes borge lint --rule=project-has-readme midden with 0 warnings, and bash midden/scripts/verify.sh passes."))
+  (details
+   (doc (|
+        Write midden/README.md suitable for public readers of the wyo monorepo.
+        Cover:
+        - What Midden is (typed append-only log, declared schemas, declarative projections, durable Postgres store).
+        - Repository layout (schema, log, projections, store, scripts).
+        - Building and testing locally (dune build, midden/scripts/dev.sh start-pg, bash midden/scripts/verify.sh and --store).
+        - Links to the .borg spec chapters under midden/borg/.
+        Verify `borge lint --rule=project-has-readme midden` produces 0 warnings.
+       |))))
 )
