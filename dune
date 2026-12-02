@@ -4,7 +4,8 @@
  (modules midden csexp record schema values
           log_commits log_ordering log_refs borge_binding
           projection default_views declarative personal as_of
-          subscriptions read_your_writes health rebuild entity_id)
+          subscriptions read_your_writes health rebuild entity_id
+          verdict_kinds)
  (libraries digestif))
 
 ; The first independent midden test: proves the package exposes its

@@ -1,0 +1,8 @@
+; Independent conformance tests for the claim kinds
+; (spec.midden.borg.claims#claims/verdict-kinds). Black-box: they consume
+; Midden.Verdict_kinds through its public vocabulary only and assert error
+; constructors, never message text. Its own directory, so the suite never
+; edits midden/dune.
+(test
+ (name conformance)
+ (libraries midden))

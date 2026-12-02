@@ -44,7 +44,7 @@
   )
   (subsection verdict-kinds
    (doc "The claims worth minting")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -93,6 +93,23 @@
            heaviest claim (replays the prefix) and is minted for
            audits, not continuously. Equivalent to a deriv record over
            the projection run.
+
+         M1 CUT. Implement the vocabulary as Midden.Verdict_kinds: the
+         five kinds, their spellings, their declared inputs and their
+         cadence; which kinds cover all documents and which say they
+         are sampled; the checker hash spelling (sha256: plus 64
+         lowercase hex, stored bare, exactly as borge-binding pins a
+         schema); [make] refusing a claim that cites the wrong number
+         of inputs; and the two rules that cannot be read off one
+         claim -- a program lens never earns LENS-TOTAL
+         ([check_lens_kind]) and WELL-FORMED is required before any
+         other schema claim, PROJECTION exempt
+         ([check_prerequisite], claims.practice R1). It decides no
+         verdict: running a checker is tuna's machinery, and the store
+         keeps claim paths beside a schema ref as opaque strings
+         (claims.boundary). The black-box suite owns
+         midden/test/verdict_kinds/ and asserts error constructors,
+         not message text.
     |))
    )
   )
