@@ -16,7 +16,7 @@ never update in place, and there is exactly ONE write truth: the log.
 
 ## Layout
 
-- `midden.ml` / `midden.mli`: package entry point and re-exports.
+- `midden.ml`: package entry point and re-exports.
 - `csexp.ml` / `schema.ml` / `schema.mli`: canonical s-expression
   encoding and the schema form (atom types, fields, modifiers, schema
   lenses, error constructors).
@@ -34,11 +34,12 @@ never update in place, and there is exactly ONE write truth: the log.
   queries, cursors/acks, read-your-writes decisions, failure/health,
   and live-building rebuild/swap.
 - `entity_id.ml`: deterministic UUIDv5-shaped entity identifiers
-  (SHA-256 of namespace || key, RFC 4122 v5 bits).
+  (SHA-256 of `namespace || 0x00 || key`, RFC 4122 v5 bits).
 - `verdict_kinds.ml`: verdict kinds and their inputs (well-formed,
   lens-total, lens-sampled, conforms, projection).
-- `store/`: Postgres store (lib + tests); `test/`: per-module
-  conformance tests; `scripts/`: dev/verify scripts.
+- `local/`: public `midden.local` sub-library (`local_store.ml`/`.mli`
+  flat-file offline backend); `store/`: Postgres store (lib + tests);
+  `test/`: per-module conformance tests; `scripts/`: dev/verify scripts.
 
 Tests are black-box conformance suites under `midden/test/` and
 top-level `*_conformance.ml` files, consuming the library through its
