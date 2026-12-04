@@ -97,7 +97,7 @@
 
  (section readme
   (doc "Public midden/README.md documenting Midden's purpose, architecture, commands, and verification.")
-  (status planned)
+  (status verified)
   (execution
    (scope m1)
    (kind code))
