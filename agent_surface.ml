@@ -48,17 +48,35 @@ let sample_document (fields : Schema.field list) =
   Csexp.List
     (List.map (fun (key, value) -> Csexp.List [ Csexp.Atom key; value ]) sorted)
 
+let sort_fields (fields : Schema.field list) =
+  List.stable_sort
+    (fun (a : Schema.field) (b : Schema.field) -> String.compare a.name b.name)
+    fields
+
 let describe_schema (s : Schema.schema) =
+  let fields = sort_fields s.fields in
   {
     name = s.name;
     version = s.version;
-    fields = s.fields;
+    fields;
     lens = s.lens;
-    sample = sample_document s.fields;
+    sample = sample_document fields;
   }
 
 let describe ~schemas ~projections =
-  { schemas = List.map describe_schema schemas; projections }
+  let schemas =
+    List.map describe_schema schemas
+    |> List.stable_sort (fun (a : schema) (b : schema) ->
+           match String.compare a.name b.name with
+           | 0 -> Int.compare a.version b.version
+           | cmp -> cmp)
+  in
+  let projections =
+    List.stable_sort
+      (fun (a : projection) (b : projection) -> String.compare a.name b.name)
+      projections
+  in
+  { schemas; projections }
 
 let render_schema (s : schema) =
   let form =
@@ -151,13 +169,19 @@ let conflict ~entity ~current_head = Conflict { entity; current_head }
 let validation (s : Schema.schema) ~field ~expected =
   Validation { schema = s.name; field; expected }
 
+let spelling_of_atom_type = function
+  | Schema.String -> ":string"
+  | Schema.Int -> ":int"
+  | Schema.Bool -> ":bool"
+  | Schema.Time -> ":time"
+  | Schema.Bytes -> ":bytes"
+  | Schema.Any -> ":any"
+
 let spelling_of_field_type = function
-  | Schema.Atom (Schema.String | Schema.Time | Schema.Bytes) -> ":string"
-  | Schema.Atom Schema.Int -> ":int"
-  | Schema.Atom Schema.Bool -> ":bool"
-  | Schema.Atom Schema.Any -> ":any"
+  | Schema.Atom atom_type -> spelling_of_atom_type atom_type
   | Schema.Ref target -> Printf.sprintf ":ref %s" target
-  | Schema.List _ -> ":list"
+  | Schema.List atom_type ->
+      Printf.sprintf ":list %s" (spelling_of_atom_type atom_type)
 
 let contains_substring haystack needle =
   let length = String.length haystack and span = String.length needle in
@@ -184,7 +208,7 @@ let undeclared_key (s : Schema.schema) = function
   | Csexp.List entries ->
       List.find_map
         (function
-          | Csexp.List (Csexp.Atom key :: _)
+          | Csexp.List [ Csexp.Atom key; _ ]
             when field_of_schema s key = None -> Some key
           | _ -> None)
         entries
@@ -198,16 +222,22 @@ let check_document (s : Schema.schema) document =
       match offending_field s message with
       | Some field -> Error (validation s ~field:field.name ~expected:field.typ)
       | None -> (
-          match undeclared_key s document with
-          | Some key ->
-              Error
-                (Refused (Printf.sprintf "schema %S has no field %S" s.name key))
-          | None -> Error (Refused message)))
+          match error with
+          | Schema.Bad_document "document fields do not match the source schema" -> (
+              match undeclared_key s document with
+              | Some key ->
+                  Error
+                    (Refused
+                       (Printf.sprintf "schema %S has no field %S" s.name key))
+              | None -> Error (Refused message))
+          | _ -> Error (Refused message)))
 
 let permitted ~author ~form tier =
   match Evaluators.permitted ~author ~form tier with
   | Ok () -> Ok ()
-  | Error _ -> Error (Tier { author; form; tier })
+  | Error (Evaluators.Tier_refused { author; form; tier }) ->
+      Error (Tier { author; form; tier })
+  | Error error -> Error (Refused (Evaluators.string_of_error error))
 
 let refusal_to_csexp = function
   | Conflict { entity; current_head } ->

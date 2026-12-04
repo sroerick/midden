@@ -132,10 +132,11 @@
 
          The sample document is deterministic (the same schema always
          samples the same document) and canonical, so it validates under
-         the schema it describes. The WHY view inverts
-         Log_commits.to_record only far enough to read provenance:
-         author, actor, reason, tx, seq and the head the commit produced.
-         check_document returns the canonical record on success and, on
+         the schema it describes; DESCRIBE sorts fields by byte order,
+         schemas by (name, version) and projections by name for canonical
+         Csexp output. The WHY view projects provenance directly from
+         Midden.Log_commits.t: author, actor, reason, tx, seq and the
+         head the commit produced. check_document returns the canonical record on success and, on
          failure, lifts the schema's own refusal into Validation naming
          the declared field and its type; a key the schema never declared
          has no expected type, so it is Refused. permitted delegates the
