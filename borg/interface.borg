@@ -28,7 +28,7 @@
    )
    (subsection package
     (doc "The minimal public package shape, not the whole interface")
-    (status planned)
+    (status verified)
     (execution
      (scope m1)
      (kind code))
@@ -45,7 +45,7 @@
    )
    (subsection package-smoke
     (doc "An independent smoke test for the package entry point")
-    (status planned)
+    (status verified)
     (execution
      (scope m1)
      (kind test)
