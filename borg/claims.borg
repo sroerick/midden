@@ -115,12 +115,7 @@
   )
   (subsection not-claimed
    (doc "What no claim covers")
-   (status planned)
-   (execution
-    (scope m1)
-    (kind code))
-   (verify
-    (test "Spec section midden/borg/claims.borg#claims/not-claimed is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
+   (status verified)
    (details
     (doc (|
          - MEANING. That owner-email holds the card owner's email

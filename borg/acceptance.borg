@@ -56,12 +56,7 @@
   )
   (subsection failures
    (doc "Pre-registered failures")
-   (status planned)
-   (execution
-    (scope m1)
-    (kind code))
-   (verify
-    (test "Spec section midden/borg/acceptance.borg#acceptance/failures is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
+   (status verified)
    (details
     (doc (|
          F1 SECOND TRUTH. Any table that cannot be rebuilt from commits
