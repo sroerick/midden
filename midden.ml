@@ -20,3 +20,4 @@ module Rebuild = Rebuild
 module Entity_id = Entity_id
 module Verdict_kinds = Verdict_kinds
 module Evaluators = Evaluators
+module Agent_surface = Agent_surface

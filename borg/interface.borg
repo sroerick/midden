@@ -65,7 +65,7 @@
   )
   (subsection agent-surface
    (doc "Self-describing, attributed, one error shape")
-   (status planned)
+   (status verified)
    (execution
     (scope m1)
     (kind code))
@@ -88,6 +88,61 @@
          - Agent-authored schemas and lenses go through the same
            register path as anyone's. Agent-authored programs run on
            the tuna evaluator tier only (projections.evaluators).
+
+         M1 CUT. Implement the three questions as one pure module,
+         Midden.Agent_surface; the store, the log and the evaluator
+         policy are values handed in, never I/O. The public surface is:
+
+           type schema = { name : string; version : int;
+                           fields : Midden.Schema.field list;
+                           lens : (int * Midden.Schema.step list) option;
+                           sample : Midden.Csexp.t }
+           type projection = { name : string; columns : string list;
+                               lag : int }
+           type t = { schemas : schema list; projections : projection list }
+           val describe_schema : Midden.Schema.schema -> schema
+           val describe : schemas:Midden.Schema.schema list ->
+                          projections:projection list -> t
+           val to_csexp : t -> Midden.Csexp.t
+           type why = { seq : int; author : string; actor : string option;
+                        reason : string option; tx : string;
+                        head : string option }
+           val why_of_commit : Midden.Log_commits.t -> why
+           val why : Midden.Log_commits.t list -> why list
+           val why_to_csexp : why list -> Midden.Csexp.t
+           type refusal =
+             | Conflict of { entity : string; current_head : string }
+             | Validation of { schema : string; field : string;
+                               expected : Midden.Schema.field_type }
+             | Refused of string
+             | Tier of { author : Midden.Evaluators.author;
+                         form : Midden.Evaluators.form;
+                         tier : Midden.Evaluators.tier }
+           val conflict : entity:string -> current_head:string -> refusal
+           val validation : Midden.Schema.schema -> field:string ->
+                            expected:Midden.Schema.field_type -> refusal
+           val check_document :
+             Midden.Schema.schema -> Midden.Csexp.t ->
+             (Midden.Csexp.t, refusal) result
+           val permitted : author:Midden.Evaluators.author ->
+                            form:Midden.Evaluators.form ->
+                            Midden.Evaluators.tier -> (unit, refusal) result
+           val refusal_to_csexp : refusal -> Midden.Csexp.t
+           val string_of_refusal : refusal -> string
+
+         The sample document is deterministic (the same schema always
+         samples the same document) and canonical, so it validates under
+         the schema it describes. The WHY view inverts
+         Log_commits.to_record only far enough to read provenance:
+         author, actor, reason, tx, seq and the head the commit produced.
+         check_document returns the canonical record on success and, on
+         failure, lifts the schema's own refusal into Validation naming
+         the declared field and its type; a key the schema never declared
+         has no expected type, so it is Refused. permitted delegates the
+         decision to Midden.Evaluators.permitted and re-states a refusal
+         as Tier, so an agent-authored program stays tuna-only. The module
+         adds no I/O and no store dependency; the black-box suite lives
+         under midden/test/agent_surface.
     |))
    )
   )
