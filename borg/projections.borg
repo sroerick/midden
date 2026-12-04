@@ -566,7 +566,7 @@
   )
   (subsection evaluators
    (doc "Pluggable: tuna is the verified tier, native OCaml the trusted tier")
-   (status planned)
+   (status verified)
    (execution
     (scope m1)
     (kind code))
@@ -593,6 +593,57 @@
          authored declarative forms compile to native, because the
          form language cannot loop or reach the network. That is a
          policy of the interface, not a property of the core.
+
+         M1 CUT. Implement the evaluator-neutral core and the native
+         registry as Midden.Evaluators; the tuna adapter and the program
+         runner are tuna's. The public surface is:
+
+           type tier = Native | Tuna
+           type author = System | Agent
+           type form = Program | Declarative
+           type error =
+             | Unknown_program of string
+             | Duplicate_program of string
+             | Invalid_hash of string
+             | Tier_refused of { author : author; form : form; tier : tier }
+             | Evaluator_error of string
+           type evaluator =
+             program_hash:string -> Midden.Csexp.t ->
+             (Midden.Csexp.t, error) result
+           type t
+           val empty : t
+           val register : t -> string -> evaluator -> (t, error) result
+           val mem : t -> string -> bool
+           val find : t -> string -> evaluator option
+           val evaluate : t -> string -> Midden.Csexp.t ->
+             (Midden.Csexp.t, error) result
+           val permitted : author:author -> form:form -> tier ->
+             (unit, error) result
+           val string_of_tier : tier -> string
+           val string_of_author : author -> string
+           val string_of_form : form -> string
+           val string_of_error : error -> string
+
+         An evaluator takes its own program hash and one input value and
+         answers with an output value or a refusal, so the core never
+         names tree calculus. The registry is keyed by the hash of a
+         function's source: an empty hash is Invalid_hash, and a hash
+         already taken is Duplicate_program rather than a replacement,
+         because two identical artifacts already share one hash.
+         evaluate resolves the hash and hands the input over; a hash the
+         registry does not hold is Unknown_program, since only native
+         programs are registered here. An evaluator's own refusal is
+         Evaluator_error with its detail.
+
+         permitted is the explicit tier policy: an Agent-authored
+         Program is Tier_refused on Native and legal on Tuna, an
+         Agent-authored Declarative form is legal on either tier, and a
+         System-authored artifact is legal on either. Tier_refused names
+         the author, the form and the tier so the refusal reads as the
+         policy it violated. string_of_tier, string_of_author and
+         string_of_form render the names (native, tuna; system, agent;
+         program, declarative form) and the diagnostics are for logs,
+         not for parsing.
     |))
    )
   )

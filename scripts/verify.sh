@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # midden/scripts/verify.sh - receipt-compatible test gate for Midden.
 #
-#   bash midden/scripts/verify.sh          # 21 pure conformance suites
+#   bash midden/scripts/verify.sh          # 22 pure conformance suites
 #   bash midden/scripts/verify.sh --store  # pure suites + Postgres store_integration
 #
 # Forces fresh execution (--force) so cached dune runs never emit an empty
