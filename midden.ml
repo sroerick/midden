@@ -21,5 +21,6 @@ module Rebuild = Rebuild
 module Entity_id = Entity_id
 module Claim_levels = Claim_levels
 module Verdict_kinds = Verdict_kinds
+module Claim_practice = Claim_practice
 module Evaluators = Evaluators
 module Agent_surface = Agent_surface

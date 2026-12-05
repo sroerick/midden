@@ -75,15 +75,51 @@ let check_policy_and_status () =
             "level-1-2")
   then failf "the level-1-2 status has the wrong spelling";
   if not (String.equal (Claim_boundary.string_of_policy Claim_boundary.Off) "off")
-  then failf "the off policy has the wrong spelling"
+  then failf "the off policy has the wrong spelling";
+  if not
+       (String.equal
+          (Claim_boundary.string_of_policy Claim_boundary.Enforce_r1_r2)
+          "enforce-r1-r2")
+  then failf "the enforce-r1-r2 policy has the wrong spelling";
+  let on =
+    Claim_boundary.set_policy Claim_boundary.empty Claim_boundary.Enforce_r1_r2
+  in
+  if Claim_boundary.status on <> Claim_boundary.Level_1_2_3 then
+    failf "enabling policy did not switch status to Level_1_2_3";
+  if not (Claim_boundary.accepts_verdicts on) then
+    failf "enabling policy did not enable accepts_verdicts";
+  if not
+       (String.equal
+          (Claim_boundary.string_of_status Claim_boundary.Level_1_2_3)
+          "level-1-2-3")
+  then failf "the level-1-2-3 status has the wrong spelling";
+  let back_off = Claim_boundary.set_policy on Claim_boundary.Off in
+  if Claim_boundary.policy back_off <> Claim_boundary.Off then
+    failf "toggling policy back to Off did not update policy";
+  if Claim_boundary.status back_off <> Claim_boundary.Level_1_2 then
+    failf "toggling policy back to Off did not restore Level_1_2"
 
 (* With the policy off the core records the paths beside the ref as given:
    no rule is enforced, and nothing is minted. *)
 let check_off_records_neutral () =
   let off = Claim_boundary.empty in
-  (match Claim_boundary.register off (second ~cited:[ projection ] ()) with
+  (match
+     Claim_boundary.register off
+       { Claim_boundary.schema = "sha256:card-bare"; author = Evaluators.System;
+         predecessor = None; cited = [] }
+   with
   | Error error ->
       failf "policy off refused a claim-less version with %s" (error_tag error)
+  | Ok t ->
+      if Claim_boundary.claims t "sha256:card-bare" <> [] then
+        failf "claim-less registration stored unexpected claims";
+      if Claim_boundary.claim_paths t "sha256:card-bare" <> [] then
+        failf "claim-less registration stored unexpected paths";
+      if Claim_boundary.status t <> Claim_boundary.Level_1_2 then
+        failf "claim-less registration turned verdicts on");
+  (match Claim_boundary.register off (second ~cited:[ projection ] ()) with
+  | Error error ->
+      failf "policy off refused a projection-only version with %s" (error_tag error)
   | Ok t ->
       (match Claim_boundary.find t "sha256:card-2" with
       | None -> failf "the registration was not recorded"
@@ -92,13 +128,27 @@ let check_off_records_neutral () =
             failf "the registration lost its author";
           if registration.Claim_boundary.predecessor <> Some "sha256:card-1" then
             failf "the registration lost its predecessor");
+      if Claim_boundary.claims t "sha256:card-2" <> [ projection ] then
+        failf "the recorded claims list did not match the cited list";
       if Claim_boundary.claim_paths t "sha256:card-2"
          <> [ projection.Claim_boundary.path ]
       then failf "the recorded paths are not the ones given";
       if Claim_boundary.status t <> Claim_boundary.Level_1_2 then
-        failf "recording paths turned verdicts on");
+        failf "recording paths turned verdicts on";
+      let toggled =
+        Claim_boundary.set_policy
+          (Claim_boundary.set_policy t Claim_boundary.Enforce_r1_r2)
+          Claim_boundary.Off
+      in
+      if Claim_boundary.claim_paths toggled "sha256:card-2"
+         <> [ projection.Claim_boundary.path ]
+      then failf "toggling policy lost existing registrations");
+  if Claim_boundary.find off "sha256:absent" <> None then
+    failf "an unknown ref returned Some from find";
   if Claim_boundary.claims off "sha256:absent" <> [] then
-    failf "an unknown ref has claims"
+    failf "an unknown ref has claims";
+  if Claim_boundary.claim_paths off "sha256:absent" <> [] then
+    failf "an unknown ref has claim_paths"
 
 (* R1: every version ships with WELL-FORMED; every version after the first
    ships with a lens claim from its predecessor. *)
@@ -106,7 +156,11 @@ let check_r1 () =
   let on = Claim_boundary.set_policy Claim_boundary.empty
       Claim_boundary.Enforce_r1_r2 in
   (match Claim_boundary.register on (first ()) with
-  | Ok _ -> ()
+  | Ok t ->
+      if Claim_boundary.claims t "sha256:card-1" <> [ well_formed ] then
+        failf "R1 accepted first version did not store its cited claims";
+      if Claim_boundary.status t <> Claim_boundary.Level_1_2_3 then
+        failf "R1 registration lost Level_1_2_3 status"
   | Error error -> failf "a WELL-FORMED first version was refused with %s"
       (error_tag error));
   expect_refused "policy on: a version with no claims" "Missing_well_formed"
@@ -125,12 +179,17 @@ let check_r1 () =
     "Missing_well_formed"
     (Claim_boundary.register on (second ~cited:[ projection ] ()));
   (match Claim_boundary.register on (second ~cited:[ well_formed; lens_sampled ] ()) with
-  | Ok _ -> ()
+  | Ok t ->
+      if Claim_boundary.claim_paths t "sha256:card-2"
+         <> [ well_formed.path; lens_sampled.path ]
+      then failf "R1 human LENS-SAMPLED did not preserve ordered paths"
   | Error error ->
       failf "a human LENS-SAMPLED transition was refused with %s"
         (error_tag error));
   (match Claim_boundary.register on (second ~cited:[ well_formed; lens_total ] ()) with
-  | Ok _ -> ()
+  | Ok t ->
+      if Claim_boundary.claims t "sha256:card-2" <> [ well_formed; lens_total ] then
+        failf "R1 LENS-TOTAL did not preserve ordered claims"
   | Error error ->
       failf "a LENS-TOTAL transition was refused with %s" (error_tag error))
 
@@ -148,7 +207,9 @@ let check_r2 () =
      Claim_boundary.register on
        (second ~author:Evaluators.Agent ~cited:[ well_formed; lens_total ] ())
    with
-  | Ok _ -> ()
+  | Ok t ->
+      if Claim_boundary.claims t "sha256:card-2" <> [ well_formed; lens_total ] then
+        failf "R2 agent LENS-TOTAL did not store claims"
   | Error error ->
       failf "an agent LENS-TOTAL version was refused with %s" (error_tag error));
   (* The first version has no predecessor, so R2 has no transition to judge. *)
@@ -157,7 +218,9 @@ let check_r2 () =
        { Claim_boundary.schema = "sha256:agent-1"; author = Evaluators.Agent;
          predecessor = None; cited = [ well_formed ] }
    with
-  | Ok _ -> ()
+  | Ok t ->
+      if Claim_boundary.find t "sha256:agent-1" = None then
+        failf "R2 agent first version was not stored"
   | Error error ->
       failf "an agent first version was refused with %s" (error_tag error));
   (* With the policy off the same claim is simply recorded: an agent's level-2
@@ -186,18 +249,26 @@ let check_identity () =
   expect_refused "an empty claim path" "Empty_claim_path"
     (Claim_boundary.register off
        (first ~cited:[ { well_formed with Claim_boundary.path = "" } ] ()));
+  let on =
+    Claim_boundary.set_policy off Claim_boundary.Enforce_r1_r2
+  in
+  (match
+     Claim_boundary.register on
+       (first ~cited:[ { well_formed with Claim_boundary.path = "" } ] ())
+   with
+  | Error (Claim_boundary.Empty_claim_path Verdict_kinds.Well_formed) -> ()
+  | Error error ->
+      failf "policy on: empty claim path returned unexpected %s" (error_tag error)
+  | Ok _ -> failf "policy on: empty claim path was accepted");
   (match Claim_boundary.register off (first ()) with
   | Error error -> failf "a first registration was refused with %s"
       (error_tag error)
   | Ok t ->
       expect_refused "a duplicate schema ref" "Duplicate_schema"
         (Claim_boundary.register t (first ~cited:[ lens_sampled ] ()));
-      (match Claim_boundary.register t (first ~cited:[ lens_sampled ] ()) with
-      | Ok t ->
-          if Claim_boundary.claim_paths t "sha256:card-1"
-             <> [ well_formed.path ]
-          then failf "a refused duplicate changed the stored claims"
-      | Error _ -> ()))
+      if Claim_boundary.claim_paths t "sha256:card-1"
+         <> [ well_formed.path ]
+      then failf "a refused duplicate changed the stored claims")
 
 let () =
   check_policy_and_status ();
