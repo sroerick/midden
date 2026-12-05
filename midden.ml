@@ -1,5 +1,6 @@
 let package_name = "midden"
 
+module Claim_boundary = Claim_boundary
 module Csexp = Csexp
 module Record = Record
 module Schema = Schema
