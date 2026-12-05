@@ -21,8 +21,8 @@ val empty : t
 val string_of_error : error -> string
 
 (* Ordinary delete: append a commit whose head is None. The caller names the
-   entity's current head in [spec.prev]; [spec.seq] must exceed the entity's
-   last assigned seq. *)
+   entity's current head in [spec.prev]; [spec.seq] must be > 0 and exceed
+   the global log's last assigned seq. *)
 type spec = {
   seq : int;
   entity : string;
@@ -62,10 +62,17 @@ val key_ids : t -> string -> string list
 val is_destroyed : t -> string -> bool
 
 (* Sealing a :personal field: authenticated, key-bound envelope under the
-   author's active key version, stored as a shared value. [open_] refuses a
-   payload whose key version is unknown or whose author key is destroyed. *)
+   author's active key version, stored as a shared value. [open_envelope]
+   verifies and decrypts raw envelope bytes for [(entity, field)], refusing
+   malformed or tampered/relocated envelopes with [Bad_envelope], unknown key
+   versions with [Unknown_key], and destroyed author keys with [Unreadable].
+   [open_] looks up the stored envelope for [(entity, field)] and delegates
+   to [open_envelope]. *)
 val seal :
   t -> author:string -> entity:string -> field:string -> string -> (string * t, error) result
+
+val open_envelope :
+  t -> entity:string -> field:string -> envelope:string -> (string, error) result
 
 val open_ : t -> entity:string -> field:string -> (string, error) result
 

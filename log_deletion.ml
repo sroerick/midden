@@ -184,21 +184,16 @@ let key_ids t author =
 
 (* A tombstone or an excision row is an ordinary commit whose head is None;
    the chain still covers every content field, so the row is addressed like
-   any other. [prev_chain] is the chain of the entity's previous commit. *)
-let last_chain t entity =
+   any other. [prev_chain] is the chain of the immediately preceding commit
+   in the global log, matching Midden.Log_commits (#log/commits). *)
+let last_chain t =
   List.fold_left
-    (fun acc (commit : Log_commits.t) ->
-      if String.equal commit.Log_commits.entity entity then
-        Some commit.Log_commits.chain
-      else acc)
+    (fun _ (commit : Log_commits.t) -> Some commit.Log_commits.chain)
     None t.commits
 
-let last_seq t entity =
+let last_seq t =
   List.fold_left
-    (fun acc (commit : Log_commits.t) ->
-      if String.equal commit.Log_commits.entity entity then
-        max acc commit.Log_commits.seq
-      else acc)
+    (fun acc (commit : Log_commits.t) -> max acc commit.Log_commits.seq)
     0 t.commits
 
 type spec = {
@@ -213,8 +208,15 @@ type spec = {
   at : string;
 }
 
+let validate_spec spec =
+  if spec.entity = "" then Error (Malformed "commit spec field \"entity\" is empty")
+  else if spec.author = "" then Error (Malformed "commit spec field \"author\" is empty")
+  else if spec.tx = "" then Error (Malformed "commit spec field \"tx\" is empty")
+  else if spec.at = "" then Error (Malformed "commit spec field \"at\" is empty")
+  else Ok ()
+
 let commit_with_head t spec head =
-  let prev_chain = last_chain t spec.entity in
+  let prev_chain = last_chain t in
   let chain =
     Log_commits.chain_hash ~prev_chain ~entity:spec.entity ~prev:spec.prev
       ~head ~schema:spec.schema ~author:spec.author ~actor:spec.actor
@@ -235,12 +237,16 @@ let commit_with_head t spec head =
   }
 
 (* An ordinary delete. The caller names the entity's current head in
-   [spec.prev]; the row it appends carries head = None and every earlier
-   commit, its seq and its chain hash, is left exactly as it was. *)
+   [spec.prev]; [spec.seq] must be > 0 and strictly exceed the global log's
+   last assigned seq. The row it appends carries head = None and every
+   earlier commit, its seq and its chain hash, is left exactly as it was. *)
 let tombstone t spec =
-  let have = last_seq t spec.entity in
-  if spec.seq <= have then Error (Stale_seq { entity = spec.entity; have; got = spec.seq })
-  else Ok { t with commits = t.commits @ [ commit_with_head t spec None ] }
+  match validate_spec spec with
+  | Error _ as error -> error
+  | Ok () ->
+      let have = last_seq t in
+      if spec.seq <= have then Error (Stale_seq { entity = spec.entity; have; got = spec.seq })
+      else Ok { t with commits = t.commits @ [ commit_with_head t spec None ] }
 
 (* ---------------------------------------------------------------- *)
 (* Shared values: the tombstone and the excision never touch a row.  *)
@@ -260,9 +266,9 @@ let get_value t hash = List.assoc_opt hash t.values
 
 let magic = "midden-personal-v1"
 
-let tag ~secret ~nonce ~entity ~field ciphertext =
+let tag ~secret ~key_id ~nonce ~entity ~field ciphertext =
   hmac ~secret
-    (String.concat "\x00" [ magic; nonce; entity; field; ciphertext ])
+    (String.concat "\x00" [ magic; key_id; nonce; entity; field; ciphertext ])
 
 let seal t ~author ~entity ~field plaintext =
   match entry_of_ring t.ring author with
@@ -276,10 +282,12 @@ let seal t ~author ~entity ~field plaintext =
         String.concat ":"
           [
             magic;
+            hex_of_bytes author;
             key.id;
             nonce;
             hex_of_bytes ciphertext;
-            hex_of_bytes (tag ~secret:key.secret ~nonce ~entity ~field ciphertext);
+            hex_of_bytes
+              (tag ~secret:key.secret ~key_id:key.id ~nonce ~entity ~field ciphertext);
           ]
       in
       let hash, t = put_value t envelope in
@@ -291,51 +299,59 @@ let seal t ~author ~entity ~field plaintext =
 
 let parse_envelope envelope =
   match String.split_on_char ':' envelope with
-  | [ kind; key_id; nonce; ciphertext; tag_hex ] when String.equal kind magic ->
-      (match (bytes_of_hex ciphertext, bytes_of_hex tag_hex) with
-      | Some ciphertext, Some tag -> Ok (key_id, nonce, ciphertext, tag)
+  | [ kind; author_hex; key_id; nonce; ciphertext; tag_hex ]
+    when String.equal kind magic && key_id <> "" && nonce <> "" -> (
+      match (bytes_of_hex author_hex, bytes_of_hex ciphertext, bytes_of_hex tag_hex) with
+      | Some author, Some ciphertext, Some tag ->
+          Ok (author, key_id, nonce, ciphertext, tag)
       | _ -> Error (Bad_envelope "the envelope is not lowercase hex"))
   | _ -> Error (Bad_envelope "the envelope is not a midden-personal-v1 envelope")
 
 (* Reading a personal payload after the author's key is gone is exactly
    what crypto-shredding means: the row is still there, the bytes are not
    recoverable. *)
+let open_envelope t ~entity ~field ~envelope =
+  match parse_envelope envelope with
+  | Error _ as error -> error
+  | Ok (author, key_id, nonce, ciphertext, expected) -> (
+      match entry_of_ring t.ring author with
+      | None -> Error (Unknown_key { author; key_id })
+      | Some entry when entry.destroyed ->
+          Error (Unreadable { author; key_id })
+      | Some entry -> (
+          match List.find_opt (fun key -> String.equal key.id key_id) entry.keys with
+          | None -> Error (Unknown_key { author; key_id })
+          | Some key ->
+              let actual =
+                tag ~secret:key.secret ~key_id ~nonce ~entity ~field ciphertext
+              in
+              if String.equal actual expected then
+                Ok (crypt ~secret:key.secret ~nonce ciphertext)
+              else
+                Error
+                  (Bad_envelope
+                     "the envelope tag does not cover this entity and field")))
+
 let open_ t ~entity ~field =
   match List.assoc_opt (entity, field) t.personal with
   | None -> Error (No_such_field { entity; field })
-  | Some (author, hash) -> (
+  | Some (_author, hash) -> (
       match get_value t hash with
       | None -> Error (Bad_envelope "the sealed payload is missing from the values table")
-      | Some envelope -> (
-          match parse_envelope envelope with
-          | Error _ as error -> error
-          | Ok (key_id, nonce, ciphertext, expected) -> (
-              match entry_of_ring t.ring author with
-              | None -> Error (Unknown_key { author; key_id })
-              | Some entry when entry.destroyed ->
-                  Error (Unreadable { author; key_id })
-              | Some entry -> (
-                  match List.find_opt (fun key -> String.equal key.id key_id) entry.keys with
-                  | None -> Error (Unknown_key { author; key_id })
-                  | Some key ->
-                      let actual = tag ~secret:key.secret ~nonce ~entity ~field ciphertext in
-                      if String.equal actual expected then
-                        Ok (crypt ~secret:key.secret ~nonce ciphertext)
-                      else
-                        Error
-                          (Bad_envelope
-                             "the envelope tag does not cover this entity and field")))))
+      | Some envelope -> open_envelope t ~entity ~field ~envelope)
 
 (* ---------------------------------------------------------------- *)
 (* The ring: mint, rotate, destroy.                                  *)
 (* ---------------------------------------------------------------- *)
 
 let mint ?secret t author =
-  match entry_of_ring t.ring author with
-  | Some _ -> Error (Malformed (Printf.sprintf "author %S already has a key ring" author))
-  | None ->
-      let key = { id = "1"; secret = fresh_secret ?secret (); uses = 0 } in
-      Ok { t with ring = (author, { destroyed = false; keys = [ key ] }) :: t.ring }
+  if author = "" then Error (Malformed "author cannot be empty")
+  else
+    match entry_of_ring t.ring author with
+    | Some _ -> Error (Malformed (Printf.sprintf "author %S already has a key ring" author))
+    | None ->
+        let key = { id = "1"; secret = fresh_secret ?secret (); uses = 0 } in
+        Ok { t with ring = (author, { destroyed = false; keys = [ key ] }) :: t.ring }
 
 let rotate ?secret t author =
   match entry_of_ring t.ring author with
@@ -351,49 +367,70 @@ let rotate ?secret t author =
             :: List.remove_assoc author t.ring;
         }
 
+let contains_substring ~needle haystack =
+  let n = String.length needle and h = String.length haystack in
+  let rec go i =
+    if i + n > h then false
+    else if String.sub haystack i n = needle then true
+    else go (i + 1)
+  in
+  n = 0 || go 0
+
 (* Crypto-shredding: every version of the author's key material is gone
    from the ring, so every payload sealed under any of them is unreadable
-   while the rows that hold them stay in place. *)
+   while the rows that hold them stay in place. All destroyed key versions
+   are recorded in oldest-first order. *)
 let destroy t author =
   match entry_of_ring t.ring author with
   | None -> Error (Unknown_author author)
   | Some { destroyed = true; _ } -> Ok t
   | Some entry ->
       let shredded = if List.mem author t.shredded then t.shredded else t.shredded @ [ author ] in
-      let key_id = match entry.keys with key :: _ -> key.id | [] -> "" in
+      let destroyed_records =
+        List.map (fun key -> (author, key.id)) (List.rev entry.keys)
+      in
       Ok
         {
           t with
           ring = (author, { destroyed = true; keys = [] }) :: List.remove_assoc author t.ring;
           shredded;
-          excisions = t.excisions @ [ (author, key_id) ];
+          excisions = t.excisions @ destroyed_records;
         }
 
 (* Excision: destroy the author's key and record the event as a visible
    tombstone in the log. Earlier rows, their seq and their chain hashes are
-   untouched, and the values table keeps every shared row. *)
+   untouched, and the values table keeps every shared row. Validation runs
+   before destroying any key material so a rejected excision leaves the ring
+   intact. *)
 let excise t spec =
-  match entry_of_ring t.ring spec.author with
-  | None -> Error (Unknown_author spec.author)
-  | Some { destroyed = true; _ } -> Error (Key_destroyed spec.author)
-  | Some _ -> (
-      let have = last_seq t spec.entity in
-      if spec.seq <= have then
-        Error (Stale_seq { entity = spec.entity; have; got = spec.seq })
-      else
-        match destroy t spec.author with
-        | Error _ as error -> error
-        | Ok destroyed ->
-            let reason =
-              match spec.reason with
-              | Some reason -> Some reason
-              | None ->
-                  Some (Printf.sprintf "excise: destroyed the key ring of %s" spec.author)
-            in
-            Ok
-              {
-                destroyed with
-                commits = destroyed.commits @ [ commit_with_head destroyed { spec with reason } None ];
-              })
+  match validate_spec spec with
+  | Error _ as error -> error
+  | Ok () -> (
+      match entry_of_ring t.ring spec.author with
+      | None -> Error (Unknown_author spec.author)
+      | Some { destroyed = true; _ } -> Error (Key_destroyed spec.author)
+      | Some _ -> (
+          let have = last_seq t in
+          if spec.seq <= have then
+            Error (Stale_seq { entity = spec.entity; have; got = spec.seq })
+          else
+            match destroy t spec.author with
+            | Error _ as error -> error
+            | Ok destroyed ->
+                let reason =
+                  match spec.reason with
+                  | Some "" | None ->
+                      Some (Printf.sprintf "excise: destroyed the key ring of %s" spec.author)
+                  | Some r ->
+                      if contains_substring ~needle:spec.author r then Some r
+                      else Some (Printf.sprintf "excised %s: %s" spec.author r)
+                in
+                Ok
+                  {
+                    destroyed with
+                    commits =
+                      destroyed.commits
+                      @ [ commit_with_head destroyed { spec with reason } None ];
+                  }))
 
 let excisions t = t.excisions
