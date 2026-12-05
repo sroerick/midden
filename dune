@@ -5,7 +5,7 @@
           log_commits log_ordering log_refs log_deletion borge_binding
           projection default_views declarative personal as_of
           subscriptions read_your_writes health rebuild entity_id
-          claim_levels verdict_kinds claim_practice evaluators agent_surface)
+          claim_levels verdict_kinds claim_practice claim_boundary evaluators agent_surface)
  (libraries digestif))
 
 ; The first independent midden test: proves the package exposes its

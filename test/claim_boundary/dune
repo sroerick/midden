@@ -1,0 +1,8 @@
+; Independent conformance tests for the claims boundary
+; (spec.midden.borg.claims#claims/boundary). Black-box: they consume
+; Midden.Claim_boundary through its public surface only and assert error
+; constructors, never message text. Its own directory, so the suite never
+; edits midden/dune.
+(test
+ (name conformance)
+ (libraries midden))
