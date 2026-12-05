@@ -1,0 +1,8 @@
+; Independent conformance tests for claim practice rules R1-R5 and path grammar
+; (spec.midden.borg.claims#claims/practice). Black-box: they consume
+; Midden.Claim_practice through its public interface only and assert error
+; constructors, never message text. Its own directory, so the suite never
+; edits midden/dune.
+(test
+ (name conformance)
+ (libraries midden))
