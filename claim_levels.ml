@@ -21,7 +21,7 @@
    two are distinct types with disjoint fields, and [as_verdict] refuses
    every attestation it is shown. *)
 
-(* Identities and checker/result hashes share one spelling: the
+(* Identities and checker/input/result hashes share one spelling: the
    "sha256:" prefix and 64 lowercase hex digits, stored bare. *)
 let hash_prefix = "sha256:"
 let is_lower_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
@@ -137,16 +137,16 @@ let verdict ~checker ~inputs ~result ~step_count =
         match bare_hash result with
         | None -> Error (Bad_result result)
         | Some result_hash -> (
-            let rec first_bad = function
-              | [] -> None
+            let rec normalize_inputs acc = function
+              | [] -> Ok (List.rev acc)
               | atom :: rest -> (
                   match bare_hash atom with
-                  | Some _ -> first_bad rest
-                  | None -> Some atom)
+                  | Some h -> normalize_inputs (h :: acc) rest
+                  | None -> Error atom)
             in
-            match first_bad inputs with
-            | Some atom -> Error (Bad_input atom)
-            | None -> Ok { checker_hash; inputs; result_hash; step_count }))
+            match normalize_inputs [] inputs with
+            | Error atom -> Error (Bad_input atom)
+            | Ok inputs -> Ok { checker_hash; inputs; result_hash; step_count }))
 
 (* One presented fact, tagged by the level it actually is. *)
 type t = Identity of identity | Attestation of attestation | Verdict of verdict

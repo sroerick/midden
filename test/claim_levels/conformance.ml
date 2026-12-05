@@ -68,6 +68,14 @@ let check_attestation () =
   if Claim_levels.level (Claim_levels.Attestation attestation)
      <> Claim_levels.Level_attestation
   then failf "an attestation was not reported at level attestation";
+  (match attest ~author:"" () with
+  | Error (Claim_levels.Empty_field "author") -> ()
+  | Error error -> failf "an empty author was refused with %s" (error_tag error)
+  | Ok _ -> failf "an empty author was accepted");
+  (match attest ~actor:"" () with
+  | Error (Claim_levels.Empty_field "actor") -> ()
+  | Error error -> failf "an empty actor was refused with %s" (error_tag error)
+  | Ok _ -> failf "an empty actor was accepted");
   (match attest ~reason:"" () with
   | Error (Claim_levels.Empty_field "reason") -> ()
   | Error error -> failf "an empty reason was refused with %s" (error_tag error)
@@ -75,7 +83,11 @@ let check_attestation () =
   (match attest ~tx:"" () with
   | Error (Claim_levels.Empty_field "tx") -> ()
   | Error error -> failf "an empty tx was refused with %s" (error_tag error)
-  | Ok _ -> failf "an empty tx was accepted")
+  | Ok _ -> failf "an empty tx was accepted");
+  (match attest ~at:"" () with
+  | Error (Claim_levels.Empty_field "at") -> ()
+  | Error error -> failf "an empty at was refused with %s" (error_tag error)
+  | Ok _ -> failf "an empty at was accepted")
 
 (* The strength ordering is explicit and total, strongest first. *)
 let check_strength () =
@@ -84,7 +96,10 @@ let check_strength () =
   if not (outranks Review Agent) then failf "Review does not outrank Agent";
   if not (outranks Human Agent) then failf "Human does not outrank Agent";
   if outranks Agent Human then failf "Agent outranks Human";
+  if outranks Review Human then failf "Review outranks Human";
   if compare_strength Human Human <> 0 then failf "Human does not tie with Human";
+  if compare_strength Human Agent <= 0 then failf "Human did not compare > Agent";
+  if compare_strength Agent Human >= 0 then failf "Agent did not compare < Human";
   if strength Human <= strength Review || strength Review <= strength Agent then
     failf "the strength numbers are not strictly ordered"
 
@@ -99,11 +114,17 @@ let check_verdict () =
   if checked.Claim_levels.checker_hash <> String.make 64 'c' then
     failf "verdict kept %S rather than the bare checker digest"
       checked.Claim_levels.checker_hash;
-  if List.length checked.Claim_levels.inputs <> 2 then
-    failf "verdict kept %d input(s), expected 2"
-      (List.length checked.Claim_levels.inputs);
+  if checked.Claim_levels.result_hash <> String.make 64 'f' then
+    failf "verdict kept %S rather than the bare result digest"
+      checked.Claim_levels.result_hash;
+  let expected_inputs = [ String.make 64 'd'; String.make 64 'e' ] in
+  if checked.Claim_levels.inputs <> expected_inputs then
+    failf "verdict inputs did not normalize to bare digests in order";
   if checked.Claim_levels.step_count <> 41 then
     failf "verdict lost its step count";
+  let zero_steps = expect_ok "zero-step verdict" (verdict ~step_count:0 ()) in
+  if zero_steps.Claim_levels.step_count <> 0 then
+    failf "zero-step verdict lost step_count = 0";
   if Claim_levels.level (Claim_levels.Verdict checked) <> Claim_levels.Level_verdict
   then failf "a verdict was not reported at level verdict";
   (match verdict ~step_count:(-1) () with
