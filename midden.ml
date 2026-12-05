@@ -7,6 +7,7 @@ module Values = Values
 module Log_commits = Log_commits
 module Log_ordering = Log_ordering
 module Log_refs = Log_refs
+module Log_deletion = Log_deletion
 module Borge_binding = Borge_binding
 module Projection = Projection
 module Default_views = Default_views
