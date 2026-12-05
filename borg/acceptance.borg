@@ -7,12 +7,12 @@
   (status planned)
   (subsection milestones
    (doc "M1 demo app, M2 tuna")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
    (verify
-    (test "Spec section midden/borg/acceptance.borg#acceptance/milestones is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
+    (test "Spec section midden/borg/acceptance.borg#acceptance/milestones is implemented and verified: the demo board lives in midden/demo/cards_board.ml, the eleven-point black-box suite in midden/test/acceptance_m1, and the project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          M1 CORE + DEMO. The library (log, schema, native projections,
