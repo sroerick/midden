@@ -18,6 +18,7 @@ module Read_your_writes = Read_your_writes
 module Health = Health
 module Rebuild = Rebuild
 module Entity_id = Entity_id
+module Claim_levels = Claim_levels
 module Verdict_kinds = Verdict_kinds
 module Evaluators = Evaluators
 module Agent_surface = Agent_surface
