@@ -1,0 +1,8 @@
+; Independent conformance tests for the three trust levels
+; (spec.midden.borg.claims#claims/three-levels). Black-box: they consume
+; Midden.Claim_levels through its public constructors only and assert error
+; constructors, never message text. Its own directory, so the suite never
+; edits midden/dune.
+(test
+ (name conformance)
+ (libraries midden))
