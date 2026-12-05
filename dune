@@ -2,7 +2,7 @@
  (name midden)
  (public_name midden)
  (modules midden csexp record schema values
-          log_commits log_ordering log_refs borge_binding
+          log_commits log_ordering log_refs log_deletion borge_binding
           projection default_views declarative personal as_of
           subscriptions read_your_writes health rebuild entity_id
           claim_levels verdict_kinds claim_practice claim_boundary evaluators agent_surface)

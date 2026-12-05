@@ -441,12 +441,10 @@
   )
   (subsection deletion
    (doc "Tombstones, and real excision for personal data")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (verify
-    (test "Spec section midden/borg/log.borg#log/deletion is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          Ordinary delete: a commit with head NULL. History stays.
@@ -462,10 +460,125 @@
          the log stays intact and the excision itself is visible in
          history.
 
-         OPEN: key storage and rotation. Excision is unverified until
-         that design lands.
+         M1 CUT. Implement this as Midden.Log_deletion, over
+         Log_commits rows and opaque hashes, independent of Postgres:
+
+           type t
+           type spec = { seq; entity; prev; schema; author; actor;
+                         reason; tx; at }
+           type error =
+             | Malformed of string
+             | Unknown_author of string
+             | Key_destroyed of string
+             | Unknown_key of { author : string; key_id : string }
+             | Unreadable of { author : string; key_id : string }
+             | Bad_envelope of string
+             | Stale_seq of { entity : string; have : int; got : int }
+             | No_such_field of { entity : string; field : string }
+           val empty : t
+           val string_of_error : error -> string
+           val tombstone : t -> spec -> (t, error) result
+           val commits : t -> Log_commits.t list
+           val put_value : t -> string -> string * t
+           val get_value : t -> string -> string option
+           val values : t -> string list
+           val mint : ?secret:string -> t -> string -> (t, error) result
+           val rotate : ?secret:string -> t -> string -> (t, error) result
+           val destroy : t -> string -> (t, error) result
+           val authors : t -> string list
+           val key_ids : t -> string -> string list
+           val is_destroyed : t -> string -> bool
+           val seal : t -> author:string -> entity:string -> field:string ->
+                      string -> (string * t, error) result
+           val open_envelope : t -> entity:string -> field:string ->
+                               envelope:string -> (string, error) result
+           val open_ : t -> entity:string -> field:string ->
+                       (string, error) result
+           val excise : t -> spec -> (t, error) result
+           val excisions : t -> (string * string) list
+
+         tombstone appends one commit whose head is None, chained with
+         Log_commits.chain_hash over the previous commit's chain, and
+         refuses a seq that does not exceed the log's last assigned seq
+         (or is <= 0) with Stale_seq. Every earlier row, its seq and its
+         chain hash are unchanged, and the values table is untouched, so
+         a value another entity also points at stays readable.
+
+         The ring is per author and lives outside the values table:
+         key versions are kept newest first, so rotation (rotate) mints
+         a new version without orphaning payloads sealed under an older
+         one. seal encrypts under the author's active version with an
+         authenticated, key-bound envelope (keystream plus a tag over
+         key id, nonce, entity, field and ciphertext) and stores the
+         envelope as an ordinary shared value; open_envelope (which
+         open_ delegates to) refuses a malformed envelope or one whose
+         tag does not cover the key id, entity and field as
+         Bad_envelope, an unknown key version as Unknown_key, and a
+         destroyed author key as Unreadable. destroy drops all key
+         material of an author at once (crypto-shredding) and records
+         all destroyed key versions: the sealed rows stay, the payload
+         becomes Unreadable, and sealing or rotating under that author
+         is Key_destroyed. excise validates the commit spec and global
+         seq before destroying keys, then runs destroy plus a tombstone
+         whose reason always names the author, so the excision is a
+         visible row in log history. The module does not read or write
+         Postgres; the store persists the ring outside the values table.
+
+         The envelope is a reference construction over SHA-256, not a
+         replacement for a real AEAD: what it makes testable is that a
+         payload is unreadable without the key material and that the
+         tag refuses a tampered or relocated envelope.
+
+         A follow-up log.deletion-tests leaf owns the black-box suite.
     |))
    )
+   (verify
+    (test "dune runtest --root=. midden runs the log_deletion conformance tests")
+    (test "an excision leaves the personal payload unreadable and the commit rows intact"))
   )
+  (subsection deletion-tests
+   (doc "Independent conformance tests for tombstones and excision")
+     (status implemented)
+   (execution
+    (scope m1)
+    (kind test)
+    (depends "spec.midden.borg.log#log/deletion"))
+   (details
+    (doc (|
+         Add a black-box suite for Midden.Log_deletion. It owns one new
+         directory and nothing else:
+
+           midden/test/log_deletion/dune
+             (test (name conformance) (libraries midden))
+           midden/test/log_deletion/conformance.ml
+
+         The dune file sits in its own directory, so the leaf runs under
+         @midden/test/runtest and no shared dune file is edited. The suite
+         must not edit midden/dune (beyond listing the module), midden.ml
+         (beyond exporting it), or any module.
+
+         Cases:
+           - an ordinary delete appends one row with head = None, keeps
+             every earlier commit and its chain hash and seq, and keeps a
+             shared value readable
+           - a seq that does not exceed the log's last assigned seq
+             (or is <= 0) is refused with Stale_seq naming entity, have
+             and got
+           - put_value is addressed by sha256 and is idempotent
+           - a sealed :personal payload round-trips through seal/open_,
+             and open_ refuses an unsealed field with No_such_field
+           - rotation keeps a payload sealed under the older version
+             readable and mints a new version
+           - excise destroys the author key: the commit rows and the
+             shared non-personal value survive, open_ returns Unreadable,
+             sealing or rotating returns Key_destroyed, and the excision
+             is recorded both as a tombstone reason naming the author and
+             in excisions
+           - an author with no ring yields Unknown_author, and empty has
+             no commits, no values and no authors
+    |))
+   )
+   (verify
+    (test "dune runtest --root=. midden runs the log_deletion conformance tests")))
  )
 )
