@@ -198,7 +198,7 @@
   )
   (subsection boundary
    (doc "Claims need tuna; the core does not")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -212,6 +212,23 @@
          happen through tuna's existing machinery. A midden deployment
          without tuna runs with the policy off: schemas still have
          identity and attestation, and no verdicts.
+
+         M1 CUT. Implement the boundary as Midden.Claim_boundary: an
+         opaque schema ref with the claim paths recorded beside it in
+         registration order, [find]/[claims]/[claim_paths] as the only
+         observations, and a deployment-configurable policy
+         (Off | Enforce_r1_r2). Off records the paths exactly as given
+         and enforces nothing, and [status] then reports level-1-2:
+         identity and attestation, no verdicts, [accepts_verdicts]
+         false. Enforce_r1_r2 turns R1 and R2 on -- every version ships
+         with its WELL-FORMED claim, every version after the first ships
+         with a LENS-TOTAL or LENS-SAMPLED claim from its predecessor,
+         and an agent-registered version requires LENS-TOTAL -- and
+         [status] then reports level-1-2-3. The boundary decides no
+         verdict and mints nothing: a path that names nothing is the
+         only thing it refuses. The black-box suite owns
+         midden/test/claim_boundary/ and asserts error constructors, not
+         message text.
 
          So claims arrive with milestone 2, not milestone 1. The demo
          app runs at levels 1 and 2 only, and says so.
