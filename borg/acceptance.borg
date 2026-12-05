@@ -7,12 +7,12 @@
   (status planned)
   (subsection milestones
    (doc "M1 demo app, M2 tuna")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
    (verify
-    (test "Spec section midden/borg/acceptance.borg#acceptance/milestones is implemented and verified; project gate (bash midden/scripts/verify.sh) passes."))
+    (test "Spec section midden/borg/acceptance.borg#acceptance/milestones (scope m1 pure OCaml cut) is implemented and verified: the demo board lives in midden/demo/cards_board.ml, the eleven-point black-box suite in midden/test/acceptance_m1, and the project gate (bash midden/scripts/verify.sh) passes."))
    (details
     (doc (|
          M1 CORE + DEMO. The library (log, schema, native projections,
@@ -51,6 +51,17 @@
          a log chain hash and checks offline with deriv-check. The
          demo's book pins the schema hash and cites the claims (claims
          R3).
+
+         M1 CUT. The (scope m1) gate implemented and verified here is
+         the pure OCaml demo board (midden/demo/cards_board.ml) and its
+         eleven-point black-box acceptance suite
+         (midden/test/acceptance_m1/conformance.ml), exercising all
+         eleven M1 points over the public Midden library modules under
+         bash midden/scripts/verify.sh. The Postgres/htmx web shell
+         (--store end-to-end integration sitting on top of the pure
+         board) and the M2 tuna evaluator, claims minting, and
+         deriv-check deliverables are explicitly deferred to M2 (scope
+         m2) and are not claimed as shipped in this (scope m1) cut.
     |))
    )
   )

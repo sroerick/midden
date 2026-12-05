@@ -1,0 +1,5 @@
+(library
+ (name midden_demo)
+ (public_name midden.demo)
+ (modules cards_board)
+ (libraries midden))
