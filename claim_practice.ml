@@ -86,9 +86,23 @@ let kind_to_string = function
 let is_valid_segment s =
   let n = String.length s in
   let rec check i =
-    i >= n || (s.[i] <> '.' && check (i + 1))
+    i >= n
+    ||
+    let c = s.[i] in
+    c > ' ' && c <= '~' && c <> '.' && check (i + 1)
   in
   n > 0 && check 0
+
+let has_whitespace s =
+  let n = String.length s in
+  let rec check i =
+    i < n
+    &&
+    match s.[i] with
+    | ' ' | '\t' | '\n' | '\r' -> true
+    | _ -> check (i + 1)
+  in
+  check 0
 
 let is_digits s =
   let n = String.length s in
@@ -97,73 +111,84 @@ let is_digits s =
   in
   n > 0 && check 0
 
-let valid_date s =
-  let len = String.length s in
-  if len <> 10 then false
-  else if s.[4] <> '-' || s.[7] <> '-' then false
-  else if not (is_digits s) then false
-  else
-    let year = int_of_string (String.sub s 0 4) in
-    let month = int_of_string (String.sub s 5 2) in
-    let day = int_of_string (String.sub s 8 2) in
-    year >= 1970 && year <= 9999 && month >= 1 && month <= 12 && day >= 1
-    && day <= 31
+let is_leap_year y =
+  (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0
 
-let is_positive_int s = is_digits s && int_of_string s >= 1
+let days_in_month year = function
+  | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+  | 4 | 6 | 9 | 11 -> 30
+  | 2 -> if is_leap_year year then 29 else 28
+  | _ -> 0
+
+let valid_date s =
+  if String.length s <> 10 || s.[4] <> '-' || s.[7] <> '-' then false
+  else
+    let year_s = String.sub s 0 4 in
+    let month_s = String.sub s 5 2 in
+    let day_s = String.sub s 8 2 in
+    if not (is_digits year_s && is_digits month_s && is_digits day_s) then false
+    else
+      let year = int_of_string year_s in
+      let month = int_of_string month_s in
+      let day = int_of_string day_s in
+      year >= 1970 && year <= 9999 && month >= 1 && month <= 12 && day >= 1
+      && day <= days_in_month year month
+
+let parse_positive_int s =
+  if not (is_digits s) || s.[0] = '0' then None
+  else
+    match int_of_string_opt s with
+    | Some n when n >= 1 -> Some n
+    | _ -> None
 
 let validate_tail kind tail =
   match kind with
-  | Schema ->
-      if is_positive_int tail then Ok () else Error (Bad_schema_version tail)
+  | Schema -> (
+      match parse_positive_int tail with
+      | Some _ -> Ok ()
+      | None -> Error (Bad_schema_version tail))
   | Lens -> (
       match String.index_opt tail '-' with
       | None -> Error (Bad_lens_range tail)
       | Some i -> (
           let from_s = String.sub tail 0 i in
           let to_s = String.sub tail (i + 1) (String.length tail - i - 1) in
-          if is_positive_int from_s && is_positive_int to_s then
-            let from_ = int_of_string from_s in
-            let to_ = int_of_string to_s in
-            if from_ < to_ then Ok () else Error (Bad_lens_range tail)
-          else Error (Bad_lens_range tail)))
-  | Projection ->
-      if is_positive_int tail then Ok () else Error (Bad_seq tail)
+          match (parse_positive_int from_s, parse_positive_int to_s) with
+          | Some from_, Some to_ when from_ < to_ -> Ok ()
+          | _ -> Error (Bad_lens_range tail)))
+  | Projection -> (
+      match parse_positive_int tail with
+      | Some _ -> Ok ()
+      | None -> Error (Bad_seq tail))
 
 let parse_segments atom =
-  let segments = String.split_on_char '.' atom in
-  if List.length segments <> 8 then
-    Error (Malformed_path "expected 8 dot-separated segments")
-  else
-    let identity = List.nth segments 1 in
-    let claim = List.nth segments 2 in
-    let date = List.nth segments 3 in
-    let kind_s = List.nth segments 4 in
-    let app = List.nth segments 5 in
-    let name = List.nth segments 6 in
-    let tail = List.nth segments 7 in
-    if not (is_valid_segment identity) then
-      Error (Malformed_path "empty or malformed identity")
-    else if not (is_valid_segment app) then
-      Error (Malformed_path "empty or malformed app")
-    else if not (is_valid_segment name) then
-      Error (Malformed_path "empty or malformed name")
-    else if not (String.equal List.nth segments 0 "u") || not (String.equal claim "claim")
-    then Error (Malformed_path "expected u.<id>.claim.<date>.<kind>.<app>.<name>.<tail>")
-    else
-      (match kind_of_string kind_s with
-       | None -> Error (Malformed_path ("unknown kind %S" ^ kind_s))
-       | Some kind ->
-           if not (valid_date date) then Error (Bad_date date)
-           else
-             match validate_tail kind tail with
-             | Error e -> Error e
-             | Ok () ->
-                 Ok { identity; date; kind; app; name; tail })
+  match String.split_on_char '.' atom with
+  | [ prefix; identity; claim; date; kind_s; app; name; tail ] ->
+      if not (String.equal prefix "u") || not (String.equal claim "claim") then
+        Error
+          (Malformed_path
+             "expected u.<id>.claim.<date>.<kind>.<app>.<name>.<tail>")
+      else if not (is_valid_segment identity) then
+        Error (Malformed_path "empty or malformed identity")
+      else if not (is_valid_segment app) then
+        Error (Malformed_path "empty or malformed app")
+      else if not (is_valid_segment name) then
+        Error (Malformed_path "empty or malformed name")
+      else (
+        match kind_of_string kind_s with
+        | None ->
+            Error (Malformed_path (Printf.sprintf "unknown kind %S" kind_s))
+        | Some kind -> (
+            if not (valid_date date) then Error (Bad_date date)
+            else
+              match validate_tail kind tail with
+              | Error e -> Error e
+              | Ok () -> Ok { identity; date; kind; app; name; tail }))
+  | _ -> Error (Malformed_path "expected 8 dot-separated segments")
 
 let parse atom =
-  match String.contains atom '\n' || String.contains atom '\t' with
-  | true -> Error (Malformed_path "unexpected whitespace")
-  | false -> parse_segments atom
+  if has_whitespace atom then Error (Malformed_path "unexpected whitespace")
+  else parse_segments atom
 
 let format ({ identity; date; kind; app; name; tail } : t) =
   String.concat "."
@@ -180,9 +205,11 @@ let check_registration ~version ~claims =
   if version < 1 then Error (Bad_registration_version version)
   else if not (List.mem Verdict_kinds.Well_formed claims) then
     Error (Missing_well_formed version)
-  else if version >= 2 &&
-         not (List.mem Verdict_kinds.Lens_total claims ||
-              List.mem Verdict_kinds.Lens_sampled claims)
+  else if
+    version >= 2
+    && not
+         (List.mem Verdict_kinds.Lens_total claims
+         || List.mem Verdict_kinds.Lens_sampled claims)
   then Error (Missing_lens_claim version)
   else Ok ()
 
@@ -191,57 +218,58 @@ let check_registration ~version ~claims =
 type registrant = Human | Agent | System
 
 let check_agent_lens ~registrant ~evidence ~claimed ~reviewer ~corpus_accepted =
-  match registrant with
-  | Agent -> (
-      match evidence with
-      | Verdict_kinds.Builtin_steps ->
-          if claimed = Verdict_kinds.Lens_total then Ok ()
-          else Error Agent_built_in_lens_not_total
-      | Verdict_kinds.Program -> (
-          if claimed <> Verdict_kinds.Lens_sampled then Error Program_lens_total
-          else match reviewer with
+  match Verdict_kinds.check_lens_kind evidence claimed with
+  | Error Verdict_kinds.Program_lens_total -> Error Program_lens_total
+  | Error
+      ( Verdict_kinds.Not_a_lens_claim _
+      | Verdict_kinds.Bad_checker _
+      | Verdict_kinds.Cited_inputs _
+      | Verdict_kinds.Missing_well_formed ) ->
+      Error Bad_lens_kind
+  | Ok () -> (
+      match (registrant, evidence, claimed) with
+      | (Human | System), _, _ -> Ok ()
+      | Agent, Verdict_kinds.Builtin_steps, Verdict_kinds.Lens_total -> Ok ()
+      | Agent, Verdict_kinds.Builtin_steps, Verdict_kinds.Lens_sampled ->
+          Error Agent_built_in_lens_not_total
+      | Agent, Verdict_kinds.Program, Verdict_kinds.Lens_sampled -> (
+          match reviewer with
           | None -> Error Pending_review
+          | Some r when String.equal (String.trim r) "" -> Error Pending_review
           | Some _ when not corpus_accepted -> Error Corpus_not_accepted
-          | Some _ -> Ok ()))
-  | Human | System -> (
-      if claimed <> Verdict_kinds.Lens_total && claimed <> Verdict_kinds.Lens_sampled
-      then Error Bad_lens_kind
-      else
-        match Verdict_kinds.check_lens_kind evidence claimed with
-        | Ok () -> Ok ()
-        | Error (Verdict_kinds.Program_lens_total) -> Error Program_lens_total
-        | Error (Verdict_kinds.Not_a_lens_claim _) -> Error Bad_lens_kind
-        | Error (Verdict_kinds.Bad_checker _) | Error (Verdict_kinds.Cited_inputs _)
-        | Error (Verdict_kinds.Missing_well_formed) -> Error Bad_lens_kind)
+          | Some _ -> Ok ())
+      | Agent, Verdict_kinds.Program, Verdict_kinds.Lens_total ->
+          Error Program_lens_total
+      | Agent, _, _ -> Error Bad_lens_kind)
 
 (* R3 *)
 
 type warning = Missing_claims of string
 
 let check_pin_citations (pin : Borge_binding.pin) =
-  let check_schema_claim atom =
-    match parse atom with
-    | Ok { kind = Schema } -> Ok ()
-    | Ok _ -> Error (Bad_citation atom)
-    | Error _ -> Error (Bad_citation atom)
+  let check_well_formed () =
+    match pin.well_formed with
+    | None -> Ok ()
+    | Some atom -> (
+        match parse atom with
+        | Ok { kind = Schema; _ } -> Ok ()
+        | Ok _ | Error _ -> Error (Bad_citation atom))
   in
-  match pin.well_formed with
-  | Some atom ->
-      (match check_schema_claim atom with
-       | Error e -> return Error e
-       | Ok () -> ())
-  | None -> ();
-  match pin.lens_total with
-  | Some atom ->
-      (match parse atom with
-       | Ok { kind = Lens } -> Ok ()
-       | Ok _ -> Error (Bad_citation atom)
-       | Error _ -> Error (Bad_citation atom))
-  | None -> Ok ()
+  let check_lens_total () =
+    match pin.lens_total with
+    | None -> Ok ()
+    | Some atom -> (
+        match parse atom with
+        | Ok { kind = Lens; _ } -> Ok ()
+        | Ok _ | Error _ -> Error (Bad_citation atom))
+  in
+  match check_well_formed () with
+  | Error _ as e -> e
+  | Ok () -> check_lens_total ()
 
 let pins_warnings (pins : Borge_binding.pin list) =
   List.filter_map
-    (fun pin ->
+    (fun (pin : Borge_binding.pin) ->
       if pin.well_formed = None && pin.lens_total = None then
         Some (Missing_claims pin.name)
       else None)
@@ -288,19 +316,26 @@ let add_claim (record : record) ~path ~checker ~version =
       else
         match checker_bare checker with
         | Error e -> Error e
-        | Ok bare -> (
-            if List.exists (fun (c : registered_claim) -> String.equal c.path path)
-                 record.claims
+        | Ok bare ->
+            if
+              List.exists
+                (fun (c : registered_claim) -> String.equal c.path path)
+                record.claims
             then Error (Duplicate_claim path)
-            else Ok {
-              claims = { path; checker = bare; version } :: record.claims;
-              verdicts = record.verdicts;
-            }))
+            else
+              Ok
+                {
+                  claims = { path; checker = bare; version } :: record.claims;
+                  verdicts = record.verdicts;
+                })
 
-let apply_verdict (record : record) ~path ~verdict =
-  if List.exists (fun (c : registered_claim) -> String.equal c.path path)
-       record.claims
-  then Ok { claims = record.claims; verdicts = (path, verdict) :: record.verdicts }
+let apply_verdict (record : record) ~path verdict =
+  if
+    List.exists
+      (fun (c : registered_claim) -> String.equal c.path path)
+      record.claims
+  then
+    Ok { claims = record.claims; verdicts = (path, verdict) :: record.verdicts }
   else Error (Unknown_claim path)
 
 let verdicts_of (record : record) ~path =
@@ -309,36 +344,35 @@ let verdicts_of (record : record) ~path =
   |> List.map snd
   |> List.rev
 
+let latest_verdict (record : record) path =
+  match List.find_opt (fun (p, _) -> String.equal p path) record.verdicts with
+  | None -> None
+  | Some (_, v) -> Some v
+
 (* R5 *)
 
 let retire_checker (record : record) ~old_checker ~new_checker =
-  (match Verdict_kinds.checker_hash ("sha256:" ^ old_checker) with
-   | Error _ -> Error (Bad_checker old_checker)
-   | Ok _ -> ())
-  |> (function
+  match checker_bare old_checker with
+  | Error e -> Error e
+  | Ok old_bare -> (
+      match checker_bare new_checker with
       | Error e -> Error e
-      | Ok () -> (
-          match Verdict_kinds.checker_hash ("sha256:" ^ new_checker) with
-          | Error _ -> Error (Bad_checker new_checker)
-          | Ok _ -> (
-              if String.equal old_checker new_checker then
-                Error (Same_checker old_checker)
-              else
-                let to_retire =
-                  List.filter
-                    (fun (c : registered_claim) -> String.equal c.checker old_checker)
-                    record.claims
-                in
-                if to_retire = [] then Error (Unknown_checker old_checker)
+      | Ok new_bare ->
+          if String.equal old_bare new_bare then Error (Same_checker old_bare)
+          else
+            let to_retire =
+              List.filter
+                (fun (c : registered_claim) -> String.equal c.checker old_bare)
+                record.claims
+            in
+            if to_retire = [] then Error (Unknown_checker old_bare)
+            else
+              let add_stale (record : record) (c : registered_claim) =
+                if latest_verdict record c.path = Some Stale then record
                 else
-                  let add_stale (record : record) (c : registered_claim) =
-                    if List.exists
-                         (fun (p, v) -> String.equal p c.path && v = Stale)
-                         record.verdicts
-                    then record
-                    else {
-                      claims = record.claims;
-                      verdicts = (c.path, Stale) :: record.verdicts;
-                    }
-                  in
-                  Ok (List.fold_left add_stale record to_retire))))
+                  {
+                    claims = record.claims;
+                    verdicts = (c.path, Stale) :: record.verdicts;
+                  }
+              in
+              Ok (List.fold_left add_stale record to_retire))

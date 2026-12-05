@@ -134,7 +134,7 @@
   )
   (subsection practice
    (doc "Best practice, stated as rules")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -178,6 +178,21 @@
            u.<identity>.claim.<date>.schema.<app>.<name>.<version>
            u.<identity>.claim.<date>.lens.<app>.<name>.<from>-<to>
            u.<identity>.claim.<date>.projection.<app>.<name>.<seq>
+
+         M1 CUT. Implement the rules and path grammar as
+         Midden.Claim_practice: [parse]/[validate]/[format] for the
+         three claim path shapes (with YYYY-MM-DD calendar date and
+         positive canonical decimal version, <from>-<to> range, and
+         seq checks); R1 ([check_registration]); R2
+         ([check_agent_lens]); R3 ([check_pin_citations] and
+         [pins_warnings] over Midden.Borge_binding.pin); R4
+         ([empty]/[add_claim]/[apply_verdict]/[verdicts_of] refusing
+         in-place edits and recording separate confirmed/stale/refuted
+         verdicts); and R5 ([retire_checker] marking claims under the
+         retired checker Stale without deleting them). Policy only;
+         minting and running checkers stay in tuna. The black-box
+         suite owns midden/test/claim_practice/ and asserts error
+         constructors, never message text.
     |))
    )
   )
